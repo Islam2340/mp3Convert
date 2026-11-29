@@ -85,6 +85,8 @@ public class VideoFragment extends Fragment {
     private static Uri customAudioUri;
     private static String customAudioName;
     private static int aspectMode = ASPECT_ORIG;
+    private static boolean manualCropEnabled = false;
+    private static float cropLeft = 0.08f, cropTop = 0.08f, cropRight = 0.92f, cropBottom = 0.92f;
     private static int fillMode = FILL_BLUR;
     private static int audioMode = AUDIO_ORIG;
     private static int origVolumePct = 100;
@@ -124,6 +126,9 @@ public class VideoFragment extends Fragment {
     private View previewOuterBox, previewCanvasBox;
     private ImageView ivPreviewBlurBg;
     private TextureView texturePreview;
+    private CropOverlayView cropOverlayView;
+    private MaterialSwitch switchManualCrop;
+    private MaterialButton btnResetCrop;
     private VideoFilmstripView videoFilmstrip;
     private ImageButton btnCenterPlayPause;
     private TextView tvActiveClipName, tvTotalTimelineDur, tvVideoPreviewBadge, tvActiveTrimRange, tvVideoZoomLabel;
@@ -203,6 +208,24 @@ public class VideoFragment extends Fragment {
         ivPreviewBlurBg = view.findViewById(R.id.ivPreviewBlurBg);
         texturePreview = view.findViewById(R.id.textureVideoPreview);
         texturePreview.setOpaque(false);
+        cropOverlayView = view.findViewById(R.id.cropOverlayView);
+        switchManualCrop = view.findViewById(R.id.switchManualCrop);
+        btnResetCrop = view.findViewById(R.id.btnResetCrop);
+        cropOverlayView.setCropRect(cropLeft, cropTop, cropRight, cropBottom);
+        cropOverlayView.setListener((l, t, r, b) -> {
+            cropLeft = l;
+            cropTop = t;
+            cropRight = r;
+            cropBottom = b;
+        });
+        switchManualCrop.setChecked(manualCropEnabled);
+        btnResetCrop.setVisibility(manualCropEnabled ? View.VISIBLE : View.GONE);
+        switchManualCrop.setOnCheckedChangeListener((btn, checked) -> {
+            manualCropEnabled = checked;
+            btnResetCrop.setVisibility(checked ? View.VISIBLE : View.GONE);
+            applyTextureTransform();
+        });
+        btnResetCrop.setOnClickListener(v -> cropOverlayView.resetCrop());
         videoFilmstrip = view.findViewById(R.id.videoFilmstrip);
         btnCenterPlayPause = view.findViewById(R.id.btnCenterPlayPause);
         tvActiveClipName = view.findViewById(R.id.tvActiveClipName);
@@ -689,13 +712,17 @@ public class VideoFragment extends Fragment {
         float vidH = (rot == 90 || rot == 270) ? videoNaturalW : videoNaturalH;
 
         // 1. Compute target canvas aspect ratio
-        float targetAspect;
+        float selectedAspect = 0f;
         String aspectLabel = "";
-        if (aspectMode == ASPECT_16_9) { targetAspect = 16f / 9f; aspectLabel = "16:9"; }
-        else if (aspectMode == ASPECT_9_16) { targetAspect = 9f / 16f; aspectLabel = "9:16"; }
-        else if (aspectMode == ASPECT_1_1) { targetAspect = 1f; aspectLabel = "1:1"; }
-        else if (aspectMode == ASPECT_4_5) { targetAspect = 4f / 5f; aspectLabel = "4:5"; }
-        else { targetAspect = vidW / Math.max(1f, vidH); }
+        if (aspectMode == ASPECT_16_9) { selectedAspect = 16f / 9f; aspectLabel = "16:9"; }
+        else if (aspectMode == ASPECT_9_16) { selectedAspect = 9f / 16f; aspectLabel = "9:16"; }
+        else if (aspectMode == ASPECT_1_1) { selectedAspect = 1f; aspectLabel = "1:1"; }
+        else if (aspectMode == ASPECT_4_5) { selectedAspect = 4f / 5f; aspectLabel = "4:5"; }
+
+        // When manual crop is active, show the full video frame so the user can drag the crop box freely
+        float targetAspect = (manualCropEnabled || selectedAspect <= 0f)
+                ? (vidW / Math.max(1f, vidH))
+                : selectedAspect;
 
         int canvasW, canvasH;
         if (outerW / (float) outerH > targetAspect) {
@@ -713,8 +740,15 @@ public class VideoFragment extends Fragment {
             previewCanvasBox.setLayoutParams(lp);
         }
 
-        // 2. Show blurred background only for Blur fill mode with custom aspect
-        boolean showBlur = (aspectMode != ASPECT_ORIG && fillMode == FILL_BLUR);
+        if (cropOverlayView != null) {
+            cropOverlayView.setVisibility(manualCropEnabled ? View.VISIBLE : View.GONE);
+            if (manualCropEnabled) {
+                cropOverlayView.setLockedAspect(selectedAspect);
+            }
+        }
+
+        // 2. Show blurred background only for Blur fill mode with custom aspect (when not in manual crop)
+        boolean showBlur = (!manualCropEnabled && aspectMode != ASPECT_ORIG && fillMode == FILL_BLUR);
         if (ivPreviewBlurBg != null) {
             ivPreviewBlurBg.setVisibility(showBlur ? View.VISIBLE : View.GONE);
             ivPreviewBlurBg.setRotation(rot);
@@ -723,7 +757,7 @@ public class VideoFragment extends Fragment {
         }
 
         // 3. Compute exact Matrix inside canvasW x canvasH
-        boolean isCrop = (aspectMode != ASPECT_ORIG && fillMode == FILL_CROP);
+        boolean isCrop = (!manualCropEnabled && aspectMode != ASPECT_ORIG && fillMode == FILL_CROP);
         float scale = isCrop
                 ? Math.max(canvasW / vidW, canvasH / vidH)
                 : Math.min(canvasW / vidW, canvasH / vidH);
@@ -1111,11 +1145,19 @@ public class VideoFragment extends Fragment {
         final long expectedOutMs = Math.round(totalRawMs / fSpeed);
         final boolean includeOrigAudio = ((fAudio == AUDIO_ORIG || fAudio == AUDIO_MIX) && anyHasAudio);
 
+        final boolean fHasManualCrop = manualCropEnabled
+                && (cropLeft > 0.005f || cropTop > 0.005f || cropRight < 0.995f || cropBottom < 0.995f);
+        final float fCropL = cropLeft;
+        final float fCropT = cropTop;
+        final float fCropW = Math.max(0.1f, cropRight - cropLeft);
+        final float fCropH = Math.max(0.1f, cropBottom - cropTop);
+
         boolean singleFastCopy = (snapshot.size() == 1
                 && snapshot.get(0).extraRotateDeg == 0
                 && !snapshot.get(0).flipH
                 && !snapshot.get(0).flipV
                 && fAspect == ASPECT_ORIG
+                && !fHasManualCrop
                 && fAudio == AUDIO_ORIG
                 && origVolumePct == 100
                 && Math.abs(fSpeed - 1.0) < 0.01
@@ -1173,6 +1215,10 @@ public class VideoFragment extends Fragment {
 
                     int[] wh = computeTargetSize(fAspect, fRes, snapshot.get(0));
                     int W = wh[0], H = wh[1];
+                    if (fHasManualCrop && fAspect == ASPECT_ORIG) {
+                        W = Math.max(2, (Math.round(W * fCropW) / 2) * 2);
+                        H = Math.max(2, (Math.round(H * fCropH) / 2) * 2);
+                    }
 
                     StringBuilder fc = new StringBuilder();
                     StringBuilder concatIn = new StringBuilder();
@@ -1187,6 +1233,13 @@ public class VideoFragment extends Fragment {
                         } else if (c.extraRotateDeg == 270) baseV.add("transpose=2");
                         if (c.flipH) baseV.add("hflip");
                         if (c.flipV) baseV.add("vflip");
+                        if (fHasManualCrop) {
+                            baseV.add(String.format(
+                                    Locale.US,
+                                    "crop=max(2\,trunc(iw*%.4f/2)*2):max(2\,trunc(ih*%.4f/2)*2):trunc(iw*%.4f):trunc(ih*%.4f)",
+                                    fCropW, fCropH, fCropL, fCropT
+                            ));
+                        }
                         if (Math.abs(fSpeed - 1.0) > 0.01) {
                             baseV.add(String.format(Locale.US, "setpts=%.4f*PTS", 1.0 / fSpeed));
                         }
