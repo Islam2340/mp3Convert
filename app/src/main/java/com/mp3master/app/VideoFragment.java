@@ -1236,7 +1236,8 @@ public class VideoFragment extends Fragment {
                         if (fHasManualCrop) {
                             baseV.add(String.format(
                                     Locale.US,
-                                    "crop=max(2\,trunc(iw*%.4f/2)*2):max(2\,trunc(ih*%.4f/2)*2):trunc(iw*%.4f):trunc(ih*%.4f)",
+                                    
+"crop=max(2\\,trunc(iw*%.4f/2)*2):max(2\,trunc(ih*%.4f/2)*2):trunc(iw*%.4f):trunc(ih*%.4f)",
                                     fCropW, fCropH, fCropL, fCropT
                             ));
                         }
