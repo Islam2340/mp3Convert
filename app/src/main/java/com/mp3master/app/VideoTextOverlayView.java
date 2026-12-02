@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -22,8 +23,8 @@ public class VideoTextOverlayView extends View {
     public static final int STYLE_PILL = 1;
     public static final int STYLE_PLAIN = 2;
 
-    public interface OnPositionChangeListener {
-        void onPositionChanged(float normX, float normY);
+    public interface OnTransformChangeListener {
+        void onTransformChanged(float normX, float normY, float sizeFraction, float rotationDeg);
     }
 
     private String text = "";
@@ -32,12 +33,27 @@ public class VideoTextOverlayView extends View {
     private float sizeFraction = 0.08f; // relative to canvas height
     private float normX = 0.5f;
     private float normY = 0.80f;
+    private float rotationDeg = 0f;
 
-    private boolean isDragging = false;
+    private static final int MODE_NONE = 0;
+    private static final int MODE_DRAG = 1;
+    private static final int MODE_TRANSFORM = 2;
+
+    private int touchMode = MODE_NONE;
+    private int primaryPointerId = MotionEvent.INVALID_POINTER_ID;
     private float lastTouchX, lastTouchY;
-    private final RectF lastDrawnBounds = new RectF();
 
-    private OnPositionChangeListener listener;
+    // Two-finger transform state
+    private float lastSpan = 0f;
+    private float lastAngleRad = 0f;
+    private float lastMidX = 0f;
+    private float lastMidY = 0f;
+
+    private final RectF lastDrawnBounds = new RectF();
+    private final Matrix inverseMatrix = new Matrix();
+    private final float[] touchPoint = new float[2];
+
+    private OnTransformChangeListener listener;
 
     public VideoTextOverlayView(Context context) {
         super(context);
@@ -51,18 +67,28 @@ public class VideoTextOverlayView extends View {
         super(context, attrs, defStyleAttr);
     }
 
-    public void setOnPositionChangeListener(OnPositionChangeListener listener) {
+    public void setOnTransformChangeListener(OnTransformChangeListener listener) {
         this.listener = listener;
     }
 
-    public void setOverlayState(String text, int color, int styleMode, float sizeFraction, float normX, float normY) {
+    public void setOverlayState(
+            String text, int color, int styleMode,
+            float sizeFraction, float normX, float normY, float rotationDeg
+    ) {
         this.text = text != null ? text : "";
         this.textColor = color;
         this.styleMode = styleMode;
-        this.sizeFraction = Math.max(0.035f, Math.min(0.18f, sizeFraction));
+        this.sizeFraction = Math.max(0.03f, Math.min(0.22f, sizeFraction));
         this.normX = Math.max(0.05f, Math.min(0.95f, normX));
         this.normY = Math.max(0.08f, Math.min(0.92f, normY));
+        this.rotationDeg = normalizeAngle(rotationDeg);
         invalidate();
+    }
+
+    private static float normalizeAngle(float deg) {
+        float a = deg % 360f;
+        if (a < 0f) a += 360f;
+        return a;
     }
 
     @Override
@@ -76,7 +102,33 @@ public class VideoTextOverlayView extends View {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
-        drawOverlay(canvas, w, h, text, textColor, styleMode, sizeFraction, normX, normY, lastDrawnBounds);
+        drawOverlay(canvas, w, h, text, textColor, styleMode, sizeFraction, normX, normY, rotationDeg, lastDrawnBounds);
+    }
+
+    private boolean isPointInsideRotatedText(float x, float y, int w, int h) {
+        if (lastDrawnBounds.isEmpty()) return false;
+        float cx = normX * w;
+        float cy = normY * h;
+        inverseMatrix.reset();
+        inverseMatrix.setRotate(-rotationDeg, cx, cy);
+        touchPoint[0] = x;
+        touchPoint[1] = y;
+        inverseMatrix.mapPoints(touchPoint);
+        float pad = 28f * getResources().getDisplayMetrics().density;
+        return touchPoint[0] >= lastDrawnBounds.left - pad
+                && touchPoint[0] <= lastDrawnBounds.right + pad
+                && touchPoint[1] >= lastDrawnBounds.top - pad
+                && touchPoint[1] <= lastDrawnBounds.bottom + pad;
+    }
+
+    private static float calcSpan(MotionEvent ev) {
+        float dx = ev.getX(1) - ev.getX(0);
+        float dy = ev.getY(1) - ev.getY(0);
+        return (float) Math.hypot(dx, dy);
+    }
+
+    private static float calcAngleRad(MotionEvent ev) {
+        return (float) Math.atan2(ev.getY(1) - ev.getY(0), ev.getX(1) - ev.getX(0));
     }
 
     @Override
@@ -86,25 +138,74 @@ public class VideoTextOverlayView extends View {
         int h = getHeight();
         if (w <= 0 || h <= 0) return false;
 
-        float x = event.getX();
-        float y = event.getY();
+        int action = event.getActionMasked();
 
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                float pad = 28f * getResources().getDisplayMetrics().density;
-                if (!lastDrawnBounds.isEmpty()
-                        && x >= lastDrawnBounds.left - pad && x <= lastDrawnBounds.right + pad
-                        && y >= lastDrawnBounds.top - pad && y <= lastDrawnBounds.bottom + pad) {
-                    isDragging = true;
+        switch (action) {
+            case MotionEvent.ACTION_DOWN: {
+                float x = event.getX();
+                float y = event.getY();
+                if (isPointInsideRotatedText(x, y, w, h)) {
+                    touchMode = MODE_DRAG;
+                    primaryPointerId = event.getPointerId(0);
                     lastTouchX = x;
                     lastTouchY = y;
                     if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                     return true;
                 }
                 return false;
+            }
 
-            case MotionEvent.ACTION_MOVE:
-                if (isDragging) {
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                if (event.getPointerCount() >= 2) {
+                    touchMode = MODE_TRANSFORM;
+                    lastSpan = Math.max(10f, calcSpan(event));
+                    lastAngleRad = calcAngleRad(event);
+                    lastMidX = (event.getX(0) + event.getX(1)) / 2f;
+                    lastMidY = (event.getY(0) + event.getY(1)) / 2f;
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                }
+                return false;
+            }
+
+            case MotionEvent.ACTION_MOVE: {
+                if (touchMode == MODE_TRANSFORM && event.getPointerCount() >= 2) {
+                    float span = Math.max(10f, calcSpan(event));
+                    float angleRad = calcAngleRad(event);
+                    float midX = (event.getX(0) + event.getX(1)) / 2f;
+                    float midY = (event.getY(0) + event.getY(1)) / 2f;
+
+                    // Pinch scale
+                    float scaleFactor = span / Math.max(10f, lastSpan);
+                    sizeFraction = Math.max(0.03f, Math.min(0.22f, sizeFraction * scaleFactor));
+
+                    // 360-degree rotation
+                    float dAngleDeg = (float) Math.toDegrees(angleRad - lastAngleRad);
+                    if (dAngleDeg > 180f) dAngleDeg -= 360f;
+                    else if (dAngleDeg < -180f) dAngleDeg += 360f;
+                    rotationDeg = normalizeAngle(rotationDeg + dAngleDeg);
+
+                    // Simultaneous pan with midpoint
+                    float dx = (midX - lastMidX) / (float) w;
+                    float dy = (midY - lastMidY) / (float) h;
+                    normX = Math.max(0.06f, Math.min(0.94f, normX + dx));
+                    normY = Math.max(0.08f, Math.min(0.92f, normY + dy));
+
+                    lastSpan = span;
+                    lastAngleRad = angleRad;
+                    lastMidX = midX;
+                    lastMidY = midY;
+
+                    invalidate();
+                    if (listener != null) {
+                        listener.onTransformChanged(normX, normY, sizeFraction, rotationDeg);
+                    }
+                    return true;
+                } else if (touchMode == MODE_DRAG) {
+                    int idx = event.findPointerIndex(primaryPointerId);
+                    if (idx < 0) idx = 0;
+                    float x = event.getX(idx);
+                    float y = event.getY(idx);
                     float dx = (x - lastTouchX) / (float) w;
                     float dy = (y - lastTouchY) / (float) h;
                     lastTouchX = x;
@@ -112,19 +213,37 @@ public class VideoTextOverlayView extends View {
                     normX = Math.max(0.06f, Math.min(0.94f, normX + dx));
                     normY = Math.max(0.08f, Math.min(0.92f, normY + dy));
                     invalidate();
-                    if (listener != null) listener.onPositionChanged(normX, normY);
+                    if (listener != null) {
+                        listener.onTransformChanged(normX, normY, sizeFraction, rotationDeg);
+                    }
                     return true;
                 }
                 return false;
+            }
+
+            case MotionEvent.ACTION_POINTER_UP: {
+                if (touchMode == MODE_TRANSFORM && event.getPointerCount() == 2) {
+                    int liftedIdx = event.getActionIndex();
+                    int remainIdx = (liftedIdx == 0) ? 1 : 0;
+                    touchMode = MODE_DRAG;
+                    primaryPointerId = event.getPointerId(remainIdx);
+                    lastTouchX = event.getX(remainIdx);
+                    lastTouchY = event.getY(remainIdx);
+                    return true;
+                }
+                return false;
+            }
 
             case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                if (isDragging) {
-                    isDragging = false;
+            case MotionEvent.ACTION_CANCEL: {
+                if (touchMode != MODE_NONE) {
+                    touchMode = MODE_NONE;
+                    primaryPointerId = MotionEvent.INVALID_POINTER_ID;
                     if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
                     return true;
                 }
                 return false;
+            }
         }
         return false;
     }
@@ -132,18 +251,18 @@ public class VideoTextOverlayView extends View {
     public static Bitmap renderToBitmap(
             int width, int height,
             String text, int textColor, int styleMode,
-            float sizeFraction, float normX, float normY
+            float sizeFraction, float normX, float normY, float rotationDeg
     ) {
         Bitmap bmp = Bitmap.createBitmap(Math.max(2, width), Math.max(2, height), Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
-        drawOverlay(canvas, width, height, text, textColor, styleMode, sizeFraction, normX, normY, null);
+        drawOverlay(canvas, width, height, text, textColor, styleMode, sizeFraction, normX, normY, rotationDeg, null);
         return bmp;
     }
 
     private static void drawOverlay(
             Canvas canvas, int w, int h,
             String text, int textColor, int styleMode,
-            float sizeFraction, float normX, float normY,
+            float sizeFraction, float normX, float normY, float rotationDeg,
             @Nullable RectF outBounds
     ) {
         if (text == null || text.trim().isEmpty()) return;
@@ -184,6 +303,11 @@ public class VideoTextOverlayView extends View {
             outBounds.set(boxLeft, boxTop, boxRight, boxBottom);
         }
 
+        canvas.save();
+        if (rotationDeg != 0f) {
+            canvas.rotate(rotationDeg, cx, cy);
+        }
+
         if (styleMode == STYLE_PILL) {
             Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             bgPaint.setColor(Color.parseColor("#B3000000"));
@@ -196,7 +320,6 @@ public class VideoTextOverlayView extends View {
         float drawX = cx - maxTextWidth / 2f;
         float drawY = cy - contentH / 2f;
 
-        canvas.save();
         canvas.translate(drawX, drawY);
 
         if (styleMode == STYLE_OUTLINE) {
