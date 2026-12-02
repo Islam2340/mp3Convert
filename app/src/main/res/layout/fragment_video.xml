@@ -140,6 +140,11 @@
                             android:layout_height="match_parent"
                             android:layout_gravity="center" />
 
+                        <com.mp3master.app.VideoTextOverlayView
+                            android:id="@+id/videoTextOverlay"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent" />
+
                         <com.mp3master.app.CropOverlayView
                             android:id="@+id/cropOverlayView"
                             android:layout_width="match_parent"
@@ -463,7 +468,34 @@
                             android:textSize="11sp" />
                     </LinearLayout>
 
-                    <!-- 4. Звук -->
+                    <!-- 4. Текст -->
+                    <LinearLayout
+                        android:id="@+id/toolText"
+                        android:layout_width="64dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:id="@+id/iconToolText"
+                            android:layout_width="46dp"
+                            android:layout_height="46dp"
+                            android:background="@drawable/bg_tool_circle"
+                            android:contentDescription="Текст"
+                            android:padding="11dp"
+                            android:src="@drawable/ic_text"
+                            app:tint="@color/primary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Текст"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <!-- 5. Звук -->
                     <LinearLayout
                         android:id="@+id/toolAudio"
                         android:layout_width="64dp"
@@ -852,7 +884,217 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Panel 4: Audio (Orig / Mute / Custom MP3 + Extract MP3) -->
+                    <!-- Panel 4: Text Overlay -->
+                    <LinearLayout
+                        android:id="@+id/panelText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Текст на видео (перетягивайте по экрану)"
+                                android:textColor="@color/text_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnClearVideoText"
+                                style="@style/Widget.Material3.Button.TextButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="8dp"
+                                android:text="Убрать"
+                                android:textColor="@color/danger"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <com.google.android.material.textfield.TextInputLayout
+                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:hint="Введите текст...">
+
+                            <com.google.android.material.textfield.TextInputEditText
+                                android:id="@+id/etVideoOverlayText"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:maxLines="3" />
+                        </com.google.android.material.textfield.TextInputLayout>
+
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:scrollbars="none">
+
+                            <com.google.android.material.chip.ChipGroup
+                                android:id="@+id/chipGroupTextColor"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                app:selectionRequired="true"
+                                app:singleLine="true"
+                                app:singleSelection="true">
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipTextWhite"
+                                    style="@style/Widget.Material3.Chip.Filter"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:text="Белый" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipTextYellow"
+                                    style="@style/Widget.Material3.Chip.Filter"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Жёлтый" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipTextBlack"
+                                    style="@style/Widget.Material3.Chip.Filter"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Чёрный" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipTextRed"
+                                    style="@style/Widget.Material3.Chip.Filter"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Красный" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipTextBlue"
+                                    style="@style/Widget.Material3.Chip.Filter"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Синий" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipTextGreen"
+                                    style="@style/Widget.Material3.Chip.Filter"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Зелёный" />
+                            </com.google.android.material.chip.ChipGroup>
+                        </HorizontalScrollView>
+
+                        <com.google.android.material.chip.ChipGroup
+                            android:id="@+id/chipGroupTextStyle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            app:selectionRequired="true"
+                            app:singleSelection="true">
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipStyleOutline"
+                                style="@style/Widget.Material3.Chip.Filter"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:checked="true"
+                                android:text="Обводка" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipStylePill"
+                                style="@style/Widget.Material3.Chip.Filter"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Плашка" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipStylePlain"
+                                style="@style/Widget.Material3.Chip.Filter"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Без фона" />
+                        </com.google.android.material.chip.ChipGroup>
+
+                        <TextView
+                            android:id="@+id/tvTextSizeLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="Размер текста"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.slider.Slider
+                            android:id="@+id/sliderTextSize"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:stepSize="1"
+                            android:value="8"
+                            android:valueFrom="4"
+                            android:valueTo="16" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchTextCustomTime"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="false"
+                            android:text="Показывать только на отрезке времени"
+                            android:textSize="12.5sp" />
+
+                        <LinearLayout
+                            android:id="@+id/layoutTextTimeBox"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:orientation="horizontal"
+                            android:visibility="gone">
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:hint="С (сек)">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etTextStartSec"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:inputType="numberDecimal"
+                                    android:singleLine="true"
+                                    android:text="0" />
+                            </com.google.android.material.textfield.TextInputLayout>
+
+                            <com.google.android.material.textfield.TextInputLayout
+                                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:hint="По (сек)">
+
+                                <com.google.android.material.textfield.TextInputEditText
+                                    android:id="@+id/etTextEndSec"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:inputType="numberDecimal"
+                                    android:singleLine="true"
+                                    android:text="5" />
+                            </com.google.android.material.textfield.TextInputLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Panel 5: Audio (Orig / Mute / Custom MP3 + Extract MP3) -->
                     <LinearLayout
                         android:id="@+id/panelAudio"
                         android:layout_width="match_parent"
