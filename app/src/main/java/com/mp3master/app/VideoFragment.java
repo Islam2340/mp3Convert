@@ -96,6 +96,7 @@ public class VideoFragment extends Fragment {
     private static float overlayTextSizeFrac = 0.08f;
     private static float overlayTextX = 0.5f;
     private static float overlayTextY = 0.80f;
+    private static float overlayTextRotationDeg = 0f;
     private static boolean overlayTextCustomTime = false;
     private static String overlayTextStartStr = "0";
     private static String overlayTextEndStr = "5";
@@ -865,9 +866,17 @@ public class VideoFragment extends Fragment {
     }
 
     private void setupTextOverlayControls(View view) {
-        videoTextOverlay.setOnPositionChangeListener((nx, ny) -> {
+        videoTextOverlay.setOnTransformChangeListener((nx, ny, sizeFrac, rotDeg) -> {
             overlayTextX = nx;
             overlayTextY = ny;
+            overlayTextSizeFrac = sizeFrac;
+            overlayTextRotationDeg = rotDeg;
+            if (sliderTextSize != null) {
+                float sliderVal = Math.max(4f, Math.min(16f, Math.round(sizeFrac * 100f)));
+                if (Math.abs(sliderTextSize.getValue() - sliderVal) >= 1f) {
+                    sliderTextSize.setValue(sliderVal);
+                }
+            }
         });
 
         etVideoOverlayText.setText(overlayText);
@@ -882,6 +891,7 @@ public class VideoFragment extends Fragment {
 
         view.findViewById(R.id.btnClearVideoText).setOnClickListener(v -> {
             overlayText = "";
+            overlayTextRotationDeg = 0f;
             etVideoOverlayText.setText("");
             updateTextOverlayView();
         });
@@ -911,8 +921,10 @@ public class VideoFragment extends Fragment {
 
         sliderTextSize.setValue(Math.round(overlayTextSizeFrac * 100f));
         sliderTextSize.addOnChangeListener((slider, value, fromUser) -> {
-            overlayTextSizeFrac = value / 100f;
-            updateTextOverlayView();
+            if (fromUser) {
+                overlayTextSizeFrac = value / 100f;
+                updateTextOverlayView();
+            }
         });
 
         switchTextCustomTime.setChecked(overlayTextCustomTime);
@@ -950,7 +962,8 @@ public class VideoFragment extends Fragment {
                     overlayTextStyle,
                     overlayTextSizeFrac,
                     overlayTextX,
-                    overlayTextY
+                    overlayTextY,
+                    overlayTextRotationDeg
             );
         }
     }
@@ -1279,6 +1292,7 @@ public class VideoFragment extends Fragment {
         final float fTextSizeFrac = overlayTextSizeFrac;
         final float fTextX = overlayTextX;
         final float fTextY = overlayTextY;
+        final float fTextRot = overlayTextRotationDeg;
         final boolean fTextCustomTime = overlayTextCustomTime;
         double parsedTxtStart = 0.0, parsedTxtEnd = 5.0;
         try { parsedTxtStart = Math.max(0.0, Double.parseDouble(overlayTextStartStr.replace(',', '.'))); } catch (Exception ignored) {}
@@ -1361,7 +1375,7 @@ public class VideoFragment extends Fragment {
                     if (fHasText) {
                         textPngFile = new File(appCtx.getCacheDir(), "vtxt_" + System.currentTimeMillis() + ".png");
                         Bitmap txtBmp = VideoTextOverlayView.renderToBitmap(
-                                W, H, fOverlayText, fTextColor, fTextStyle, fTextSizeFrac, fTextX, fTextY
+                                W, H, fOverlayText, fTextColor, fTextStyle, fTextSizeFrac, fTextX, fTextY, fTextRot
                         );
                         try (FileOutputStream fos = new FileOutputStream(textPngFile)) {
                             txtBmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
