@@ -10,6 +10,8 @@ import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
@@ -40,6 +42,7 @@ import com.google.android.material.slider.Slider;
 import com.google.android.material.textfield.TextInputEditText;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -87,6 +90,15 @@ public class VideoFragment extends Fragment {
     private static int aspectMode = ASPECT_ORIG;
     private static boolean manualCropEnabled = false;
     private static float cropLeft = 0.08f, cropTop = 0.08f, cropRight = 0.92f, cropBottom = 0.92f;
+    private static String overlayText = "";
+    private static int overlayTextColor = Color.WHITE;
+    private static int overlayTextStyle = VideoTextOverlayView.STYLE_OUTLINE;
+    private static float overlayTextSizeFrac = 0.08f;
+    private static float overlayTextX = 0.5f;
+    private static float overlayTextY = 0.80f;
+    private static boolean overlayTextCustomTime = false;
+    private static String overlayTextStartStr = "0";
+    private static String overlayTextEndStr = "5";
     private static int fillMode = FILL_BLUR;
     private static int audioMode = AUDIO_ORIG;
     private static int origVolumePct = 100;
@@ -121,12 +133,16 @@ public class VideoFragment extends Fragment {
     private View layoutWorkspace, layoutFillMode, layoutCustomMp3Box, layoutOrigVolBox, layoutCustomVolBox, layoutProgress;
     private TextView tvOrigVolLabel, tvCustomVolLabel;
     private Slider sliderOrigVolume, sliderCustomVolume;
-    private View panelTrim, panelRotate, panelFormat, panelAudio, panelSpeed, panelQuality;
-    private ImageView iconToolTrim, iconToolRotate, iconToolFormat, iconToolAudio, iconToolSpeed, iconToolQuality;
+    private View panelTrim, panelRotate, panelFormat, panelText, panelAudio, panelSpeed, panelQuality, layoutTextTimeBox;
+    private ImageView iconToolTrim, iconToolRotate, iconToolFormat, iconToolText, iconToolAudio, iconToolSpeed, iconToolQuality;
     private View previewOuterBox, previewCanvasBox;
     private ImageView ivPreviewBlurBg;
     private TextureView texturePreview;
     private CropOverlayView cropOverlayView;
+    private VideoTextOverlayView videoTextOverlay;
+    private TextInputEditText etVideoOverlayText, etTextStartSec, etTextEndSec;
+    private MaterialSwitch switchTextCustomTime;
+    private Slider sliderTextSize;
     private MaterialSwitch switchManualCrop;
     private MaterialButton btnResetCrop;
     private VideoFilmstripView videoFilmstrip;
@@ -209,6 +225,12 @@ public class VideoFragment extends Fragment {
         texturePreview = view.findViewById(R.id.textureVideoPreview);
         texturePreview.setOpaque(false);
         cropOverlayView = view.findViewById(R.id.cropOverlayView);
+        videoTextOverlay = view.findViewById(R.id.videoTextOverlay);
+        etVideoOverlayText = view.findViewById(R.id.etVideoOverlayText);
+        etTextStartSec = view.findViewById(R.id.etTextStartSec);
+        etTextEndSec = view.findViewById(R.id.etTextEndSec);
+        switchTextCustomTime = view.findViewById(R.id.switchTextCustomTime);
+        sliderTextSize = view.findViewById(R.id.sliderTextSize);
         switchManualCrop = view.findViewById(R.id.switchManualCrop);
         btnResetCrop = view.findViewById(R.id.btnResetCrop);
         cropOverlayView.setCropRect(cropLeft, cropTop, cropRight, cropBottom);
@@ -237,6 +259,8 @@ public class VideoFragment extends Fragment {
         panelTrim = view.findViewById(R.id.panelTrim);
         panelRotate = view.findViewById(R.id.panelRotate);
         panelFormat = view.findViewById(R.id.panelFormat);
+        panelText = view.findViewById(R.id.panelText);
+        layoutTextTimeBox = view.findViewById(R.id.layoutTextTimeBox);
         panelAudio = view.findViewById(R.id.panelAudio);
         panelSpeed = view.findViewById(R.id.panelSpeed);
         panelQuality = view.findViewById(R.id.panelQuality);
@@ -244,6 +268,7 @@ public class VideoFragment extends Fragment {
         iconToolTrim = view.findViewById(R.id.iconToolTrim);
         iconToolRotate = view.findViewById(R.id.iconToolRotate);
         iconToolFormat = view.findViewById(R.id.iconToolFormat);
+        iconToolText = view.findViewById(R.id.iconToolText);
         iconToolAudio = view.findViewById(R.id.iconToolAudio);
         iconToolSpeed = view.findViewById(R.id.iconToolSpeed);
         iconToolQuality = view.findViewById(R.id.iconToolQuality);
@@ -348,9 +373,12 @@ public class VideoFragment extends Fragment {
         view.findViewById(R.id.toolTrim).setOnClickListener(v -> selectTool(0));
         view.findViewById(R.id.toolRotate).setOnClickListener(v -> selectTool(1));
         view.findViewById(R.id.toolFormat).setOnClickListener(v -> selectTool(2));
-        view.findViewById(R.id.toolAudio).setOnClickListener(v -> selectTool(3));
-        view.findViewById(R.id.toolSpeed).setOnClickListener(v -> selectTool(4));
-        view.findViewById(R.id.toolQuality).setOnClickListener(v -> selectTool(5));
+        view.findViewById(R.id.toolText).setOnClickListener(v -> selectTool(3));
+        view.findViewById(R.id.toolAudio).setOnClickListener(v -> selectTool(4));
+        view.findViewById(R.id.toolSpeed).setOnClickListener(v -> selectTool(5));
+        view.findViewById(R.id.toolQuality).setOnClickListener(v -> selectTool(6));
+
+        setupTextOverlayControls(view);
 
         // Rotate / Flip
         chipGroupRotate.setOnCheckedStateChangeListener((g, ids) -> {
@@ -836,20 +864,112 @@ public class VideoFragment extends Fragment {
         });
     }
 
+    private void setupTextOverlayControls(View view) {
+        videoTextOverlay.setOnPositionChangeListener((nx, ny) -> {
+            overlayTextX = nx;
+            overlayTextY = ny;
+        });
+
+        etVideoOverlayText.setText(overlayText);
+        etVideoOverlayText.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                overlayText = s != null ? s.toString() : "";
+                updateTextOverlayView();
+            }
+        });
+
+        view.findViewById(R.id.btnClearVideoText).setOnClickListener(v -> {
+            overlayText = "";
+            etVideoOverlayText.setText("");
+            updateTextOverlayView();
+        });
+
+        ChipGroup colorGroup = view.findViewById(R.id.chipGroupTextColor);
+        colorGroup.setOnCheckedStateChangeListener((g, ids) -> {
+            if (ids.isEmpty()) return;
+            int id = ids.get(0);
+            if (id == R.id.chipTextWhite) overlayTextColor = Color.WHITE;
+            else if (id == R.id.chipTextYellow) overlayTextColor = Color.parseColor("#FACC15");
+            else if (id == R.id.chipTextBlack) overlayTextColor = Color.BLACK;
+            else if (id == R.id.chipTextRed) overlayTextColor = Color.parseColor("#EF4444");
+            else if (id == R.id.chipTextBlue) overlayTextColor = Color.parseColor("#3B82F6");
+            else if (id == R.id.chipTextGreen) overlayTextColor = Color.parseColor("#22C55E");
+            updateTextOverlayView();
+        });
+
+        ChipGroup styleGroup = view.findViewById(R.id.chipGroupTextStyle);
+        styleGroup.setOnCheckedStateChangeListener((g, ids) -> {
+            if (ids.isEmpty()) return;
+            int id = ids.get(0);
+            if (id == R.id.chipStyleOutline) overlayTextStyle = VideoTextOverlayView.STYLE_OUTLINE;
+            else if (id == R.id.chipStylePill) overlayTextStyle = VideoTextOverlayView.STYLE_PILL;
+            else if (id == R.id.chipStylePlain) overlayTextStyle = VideoTextOverlayView.STYLE_PLAIN;
+            updateTextOverlayView();
+        });
+
+        sliderTextSize.setValue(Math.round(overlayTextSizeFrac * 100f));
+        sliderTextSize.addOnChangeListener((slider, value, fromUser) -> {
+            overlayTextSizeFrac = value / 100f;
+            updateTextOverlayView();
+        });
+
+        switchTextCustomTime.setChecked(overlayTextCustomTime);
+        layoutTextTimeBox.setVisibility(overlayTextCustomTime ? View.VISIBLE : View.GONE);
+        switchTextCustomTime.setOnCheckedChangeListener((b, checked) -> {
+            overlayTextCustomTime = checked;
+            layoutTextTimeBox.setVisibility(checked ? View.VISIBLE : View.GONE);
+        });
+
+        etTextStartSec.setText(overlayTextStartStr);
+        etTextEndSec.setText(overlayTextEndStr);
+        etTextStartSec.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                overlayTextStartStr = s != null ? s.toString().trim() : "0";
+            }
+        });
+        etTextEndSec.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                overlayTextEndStr = s != null ? s.toString().trim() : "5";
+            }
+        });
+
+        updateTextOverlayView();
+    }
+
+    private void updateTextOverlayView() {
+        if (videoTextOverlay != null) {
+            videoTextOverlay.setOverlayState(
+                    overlayText,
+                    overlayTextColor,
+                    overlayTextStyle,
+                    overlayTextSizeFrac,
+                    overlayTextX,
+                    overlayTextY
+            );
+        }
+    }
+
     private void selectTool(int idx) {
         panelTrim.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         panelRotate.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
         panelFormat.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
-        panelAudio.setVisibility(idx == 3 ? View.VISIBLE : View.GONE);
-        panelSpeed.setVisibility(idx == 4 ? View.VISIBLE : View.GONE);
-        panelQuality.setVisibility(idx == 5 ? View.VISIBLE : View.GONE);
+        panelText.setVisibility(idx == 3 ? View.VISIBLE : View.GONE);
+        panelAudio.setVisibility(idx == 4 ? View.VISIBLE : View.GONE);
+        panelSpeed.setVisibility(idx == 5 ? View.VISIBLE : View.GONE);
+        panelQuality.setVisibility(idx == 6 ? View.VISIBLE : View.GONE);
 
-        ImageView[] icons = new ImageView[]{iconToolTrim, iconToolRotate, iconToolFormat, iconToolAudio, iconToolSpeed, iconToolQuality};
+        ImageView[] icons = new ImageView[]{iconToolTrim, iconToolRotate, iconToolFormat, iconToolText, iconToolAudio, iconToolSpeed, iconToolQuality};
         int primaryColor = ContextCompat.getColor(requireContext(), R.color.primary);
+        int onPrimaryColor = ContextCompat.getColor(requireContext(), R.color.on_primary);
         for (int i = 0; i < icons.length; i++) {
             boolean active = (i == idx);
             icons[i].setBackgroundResource(active ? R.drawable.bg_tool_circle_active : R.drawable.bg_tool_circle);
-            int onPrimaryColor = ContextCompat.getColor(requireContext(), R.color.on_primary);
             icons[i].setImageTintList(ColorStateList.valueOf(active ? onPrimaryColor : primaryColor));
         }
     }
@@ -1117,7 +1237,7 @@ public class VideoFragment extends Fragment {
 
         if ((audioMode == AUDIO_CUSTOM || audioMode == AUDIO_MIX) && customAudioUri == null) {
             Toast.makeText(getContext(), "Выберите MP3 во вкладке «Звук»", Toast.LENGTH_SHORT).show();
-            selectTool(3);
+            selectTool(4);
             return;
         }
 
@@ -1152,12 +1272,27 @@ public class VideoFragment extends Fragment {
         final float fCropW = Math.max(0.1f, cropRight - cropLeft);
         final float fCropH = Math.max(0.1f, cropBottom - cropTop);
 
+        final String fOverlayText = overlayText != null ? overlayText.trim() : "";
+        final boolean fHasText = !fOverlayText.isEmpty();
+        final int fTextColor = overlayTextColor;
+        final int fTextStyle = overlayTextStyle;
+        final float fTextSizeFrac = overlayTextSizeFrac;
+        final float fTextX = overlayTextX;
+        final float fTextY = overlayTextY;
+        final boolean fTextCustomTime = overlayTextCustomTime;
+        double parsedTxtStart = 0.0, parsedTxtEnd = 5.0;
+        try { parsedTxtStart = Math.max(0.0, Double.parseDouble(overlayTextStartStr.replace(',', '.'))); } catch (Exception ignored) {}
+        try { parsedTxtEnd = Math.max(parsedTxtStart + 0.1, Double.parseDouble(overlayTextEndStr.replace(',', '.'))); } catch (Exception ignored) {}
+        final double fTextStartSec = parsedTxtStart;
+        final double fTextEndSec = parsedTxtEnd;
+
         boolean singleFastCopy = (snapshot.size() == 1
                 && snapshot.get(0).extraRotateDeg == 0
                 && !snapshot.get(0).flipH
                 && !snapshot.get(0).flipV
                 && fAspect == ASPECT_ORIG
                 && !fHasManualCrop
+                && !fHasText
                 && fAudio == AUDIO_ORIG
                 && origVolumePct == 100
                 && Math.abs(fSpeed - 1.0) < 0.01
@@ -1169,6 +1304,7 @@ public class VideoFragment extends Fragment {
         executor.execute(() -> {
             List<File> tempVids = new ArrayList<>();
             File inAud = null;
+            File textPngFile = null;
             File outVid = null;
             try {
                 for (int i = 0; i < snapshot.size(); i++) {
@@ -1206,18 +1342,35 @@ public class VideoFragment extends Fragment {
                         args.add("-i");
                         args.add(tempVids.get(i).getAbsolutePath());
                     }
-                    int customAudioInputIdx = -1;
-                    if ((fAudio == AUDIO_CUSTOM || fAudio == AUDIO_MIX) && inAud != null) {
-                        customAudioInputIdx = snapshot.size();
-                        args.add("-i");
-                        args.add(inAud.getAbsolutePath());
-                    }
-
                     int[] wh = computeTargetSize(fAspect, fRes, snapshot.get(0));
                     int W = wh[0], H = wh[1];
                     if (fHasManualCrop && fAspect == ASPECT_ORIG) {
                         W = Math.max(2, (Math.round(W * fCropW) / 2) * 2);
                         H = Math.max(2, (Math.round(H * fCropH) / 2) * 2);
+                    }
+
+                    int nextInputIdx = snapshot.size();
+                    int customAudioInputIdx = -1;
+                    if ((fAudio == AUDIO_CUSTOM || fAudio == AUDIO_MIX) && inAud != null) {
+                        customAudioInputIdx = nextInputIdx++;
+                        args.add("-i");
+                        args.add(inAud.getAbsolutePath());
+                    }
+
+                    int textInputIdx = -1;
+                    if (fHasText) {
+                        textPngFile = new File(appCtx.getCacheDir(), "vtxt_" + System.currentTimeMillis() + ".png");
+                        Bitmap txtBmp = VideoTextOverlayView.renderToBitmap(
+                                W, H, fOverlayText, fTextColor, fTextStyle, fTextSizeFrac, fTextX, fTextY
+                        );
+                        try (FileOutputStream fos = new FileOutputStream(textPngFile)) {
+                            txtBmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                        } finally {
+                            txtBmp.recycle();
+                        }
+                        textInputIdx = nextInputIdx++;
+                        args.add("-i");
+                        args.add(textPngFile.getAbsolutePath());
                     }
 
                     StringBuilder fc = new StringBuilder();
@@ -1236,8 +1389,7 @@ public class VideoFragment extends Fragment {
                         if (fHasManualCrop) {
                             baseV.add(String.format(
                                     Locale.US,
-                                    
-"crop=max(2\\,trunc(iw*%.4f/2)*2):max(2\\,trunc(ih*%.4f/2)*2):trunc(iw*%.4f):trunc(ih*%.4f)",
+                                    "crop=max(2\\,trunc(iw*%.4f/2)*2):max(2\\,trunc(ih*%.4f/2)*2):trunc(iw*%.4f):trunc(ih*%.4f)",
                                     fCropW, fCropH, fCropL, fCropT
                             ));
                         }
@@ -1286,15 +1438,24 @@ public class VideoFragment extends Fragment {
                         }
                     }
 
+                    String vOutBase = (textInputIdx >= 0) ? "[vbase]" : "[vout]";
                     if (snapshot.size() == 1) {
-                        fc.append("[v0]null[vout]");
+                        fc.append("[v0]null").append(vOutBase);
                         if (includeOrigAudio) fc.append(";[a0]anull[aout]");
                     } else {
                         if (includeOrigAudio) {
-                            fc.append(concatIn).append("concat=n=").append(snapshot.size()).append(":v=1:a=1[vout][aout]");
+                            fc.append(concatIn).append("concat=n=").append(snapshot.size()).append(":v=1:a=1").append(vOutBase).append("[aout]");
                         } else {
-                            fc.append(concatIn).append("concat=n=").append(snapshot.size()).append(":v=1:a=0[vout]");
+                            fc.append(concatIn).append("concat=n=").append(snapshot.size()).append(":v=1:a=0").append(vOutBase);
                         }
+                    }
+
+                    if (textInputIdx >= 0) {
+                        fc.append(";[vbase][").append(textInputIdx).append(":v]overlay=0:0");
+                        if (fTextCustomTime) {
+                            fc.append(String.format(Locale.US, ":enable='between(t,%.2f,%.2f)'", fTextStartSec, fTextEndSec));
+                        }
+                        fc.append(":format=auto,format=yuv420p[vout]");
                     }
 
                     String finalAudioLabel = null;
@@ -1344,6 +1505,7 @@ public class VideoFragment extends Fragment {
                 }
 
                 final File fInAud = inAud;
+                final File fTextPng = textPngFile;
                 final File fOutVid = outVid;
                 final long[] lastNotif = {0L};
 
@@ -1383,6 +1545,8 @@ public class VideoFragment extends Fragment {
                                 f.delete();
                             if (fInAud != null) //noinspection ResultOfMethodCallIgnored
                                 fInAud.delete();
+                            if (fTextPng != null) //noinspection ResultOfMethodCallIgnored
+                                fTextPng.delete();
                             if (fOutVid != null) //noinspection ResultOfMethodCallIgnored
                                 fOutVid.delete();
                         },
@@ -1397,6 +1561,8 @@ public class VideoFragment extends Fragment {
                     f.delete();
                 if (inAud != null) //noinspection ResultOfMethodCallIgnored
                     inAud.delete();
+                if (textPngFile != null) //noinspection ResultOfMethodCallIgnored
+                    textPngFile.delete();
                 if (outVid != null) //noinspection ResultOfMethodCallIgnored
                     outVid.delete();
                 finishError("Ошибка подготовки: " + e.getMessage());
