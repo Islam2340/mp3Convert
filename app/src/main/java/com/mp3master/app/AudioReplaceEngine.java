@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class AudioReplaceEngine {
 
     public static final int SAMPLE_RATE = 24000;
-    private static final int NF = 512;
+    private static final int NF = 1024;
     private static final int NB = 24;
     public static final int NC = 12;
 
@@ -65,7 +65,7 @@ public class AudioReplaceEngine {
     }
 
     public static FeatureSet extractFeatures(short[] x, int rate) {
-        int R = Math.max(1, Math.round(rate / 16000f));
+        int R = (rate > 32000) ? Math.max(1, Math.round(rate / 24000f)) : 1;
         double fs = (double) rate / R;
         int m = x.length / R;
         float[] y = new float[m];
@@ -271,9 +271,12 @@ public class AudioReplaceEngine {
     }
 
     public static double snapToQuiet(short[] x, double tSec, int sr) {
-        double rad = 0.15;
-        int a = Math.max(0, (int) Math.floor((tSec - rad) * sr));
-        int b = Math.min(x.length, (int) Math.floor((tSec + rad) * sr));
+        return snapToQuietRange(x, tSec, 0.15, 0.15, sr);
+    }
+
+    public static double snapToQuietRange(short[] x, double tSec, double backSec, double fwdSec, int sr) {
+        int a = Math.max(0, (int) Math.floor((tSec - backSec) * sr));
+        int b = Math.min(x.length, (int) Math.floor((tSec + fwdSec) * sr));
         int fr = Math.max(1, (int) Math.floor(0.005 * sr));
         int n = (b - a) / fr;
         if (n < 3) return tSec;
@@ -416,11 +419,12 @@ public class AudioReplaceEngine {
         }
 
         List<Candidate> result = new ArrayList<>();
+        double totalSec = (double) surah.length / sr;
         for (int j : picked) {
-            double rawStart = (r.st[j] + j0) * feat.hopT - 0.04;
-            double rawEnd = (j + j0) * feat.hopT + feat.winT + 0.04;
-            double s = snapToQuiet(surah, Math.max(0, rawStart), sr);
-            double e = snapToQuiet(surah, Math.min((double) surah.length / sr, rawEnd), sr);
+            double rawStart = (r.st[j] + j0) * feat.hopT - 0.02;
+            double rawEnd = (j + j0) * feat.hopT + feat.winT + 0.03;
+            double s = snapToQuietRange(surah, Math.max(0, rawStart), 0.12, 0.03, sr);
+            double e = snapToQuietRange(surah, Math.min(totalSec, rawEnd), 0.02, 0.16, sr);
             result.add(new Candidate(r.sc[j], s, Math.max(s + 0.1, e)));
         }
         return result;
