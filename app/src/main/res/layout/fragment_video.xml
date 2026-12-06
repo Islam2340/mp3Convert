@@ -549,7 +549,34 @@
                             android:textSize="11sp" />
                     </LinearLayout>
 
-                    <!-- 6. Качество -->
+                    <!-- 7. Реверс -->
+                    <LinearLayout
+                        android:id="@+id/toolReverse"
+                        android:layout_width="64dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:id="@+id/iconToolReverse"
+                            android:layout_width="46dp"
+                            android:layout_height="46dp"
+                            android:background="@drawable/bg_tool_circle"
+                            android:contentDescription="Реверс"
+                            android:padding="11dp"
+                            android:src="@drawable/ic_reverse"
+                            app:tint="@color/primary" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Реверс"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <!-- 8. Качество -->
                     <LinearLayout
                         android:id="@+id/toolQuality"
                         android:layout_width="64dp"
@@ -1258,7 +1285,49 @@
                             android:layout_marginTop="6dp" />
                     </LinearLayout>
 
-                    <!-- Panel 6: Quality & Output Name -->
+                    <!-- Panel 7: Reverse -->
+                    <LinearLayout
+                        android:id="@+id/panelReverse"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Реверс выбранного клипа"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchClipReverse"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="Воспроизводить задом наперёд"
+                            android:textSize="13sp" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchClipReverseAudio"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:text="Перевернуть звук вместе с видео"
+                            android:textSize="13sp"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Реверс применяется при сохранении MP4. Для длинных роликов (30+ сек) лучше выбрать 720p или 480p в «Качестве», чтобы хватило памяти телефона."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp" />
+                    </LinearLayout>
+
+                    <!-- Panel 8: Quality & Output Name -->
                     <LinearLayout
                         android:id="@+id/panelQuality"
                         android:layout_width="match_parent"
