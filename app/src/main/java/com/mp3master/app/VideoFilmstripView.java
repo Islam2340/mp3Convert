@@ -402,7 +402,7 @@ public class VideoFilmstripView extends View {
                 }
 
                 if (segW > 28f * density) {
-                    String label = (i + 1) + " • " + AudioUtils.formatTimeMs(clip.getEffectiveDurationMs());
+                    String label = (i + 1) + (clip.reverse ? " ◀◀" : "") + " • " + AudioUtils.formatTimeMs(clip.getEffectiveDurationMs());
                     float tw = badgeTextPaint.measureText(label);
                     float bx = left + 4f * density;
                     float by = bottom - 4f * density;
