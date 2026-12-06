@@ -423,6 +423,8 @@ public class AudioUtils {
         public int extraRotateDeg;
         public boolean flipH;
         public boolean flipV;
+        public boolean reverse = false;
+        public boolean reverseAudio = true;
 
         public long getEffectiveDurationMs() {
             long end = (trimEndMs > 0 && trimEndMs <= durationMs) ? trimEndMs : durationMs;
@@ -457,6 +459,8 @@ public class AudioUtils {
             c.extraRotateDeg = this.extraRotateDeg;
             c.flipH = this.flipH;
             c.flipV = this.flipV;
+            c.reverse = this.reverse;
+            c.reverseAudio = this.reverseAudio;
             return c;
         }
     }
