@@ -282,7 +282,8 @@ public class VideoFragment extends Fragment {
         chipGroupRotate = view.findViewById(R.id.chipGroupVideoRotate);
         switchFlipH = view.findViewById(R.id.switchFlipH);
         switchFlipV = view.findViewById(R.id.switchFlipV);
-        layoutFillMode = view.findViewById(R.id.layoutVideoFillMode);
+        switchClipReverse = view.findViewById(R.id.switchClipReverse);
+        switchClipReverseAudio = view.findViewById(R.id.switchClipReverseAudio);      layoutFillMode = view.findViewById(R.id.layoutVideoFillMode);
         layoutCustomMp3Box = view.findViewById(R.id.layoutCustomMp3Box);
         layoutOrigVolBox = view.findViewById(R.id.layoutOrigVolBox);
         layoutCustomVolBox = view.findViewById(R.id.layoutCustomVolBox);
