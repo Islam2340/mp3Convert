@@ -180,6 +180,40 @@ public class VideoFragment extends Fragment {
         }
     };
 
+    private long reversePlayheadMs = 0L;
+    private long lastReverseTickMs = 0L;
+
+    private final Runnable reversePreviewUpdater = new Runnable() {
+        @Override
+        public void run() {
+            if (mediaPlayer != null && isPlayerPrepared && isPlayingPreview) {
+                AudioUtils.VideoInfo clip = getActiveClip();
+                if (clip == null || !clip.reverse) {
+                    pauseVideoPreview();
+                    return;
+                }
+                long now = System.currentTimeMillis();
+                long dt = Math.max(40L, Math.min(180L, now - lastReverseTickMs));
+                lastReverseTickMs = now;
+                long step = Math.max(30L, Math.round(dt * speedFactor));
+                reversePlayheadMs -= step;
+
+                if (reversePlayheadMs <= clip.trimStartMs) {
+                    reversePlayheadMs = clip.trimStartMs;
+                    videoFilmstrip.setActivePlayhead(activeClipIndex, reversePlayheadMs);
+                    updateTimeReadout(reversePlayheadMs);
+                    seekPlayerExact(reversePlayheadMs);
+                    pauseVideoPreview();
+                } else {
+                    videoFilmstrip.setActivePlayhead(activeClipIndex, reversePlayheadMs);
+                    updateTimeReadout(reversePlayheadMs);
+                    seekPlayerExact(reversePlayheadMs);
+                    handler.postDelayed(this, 65);
+                }
+            }
+        }
+    };
+
     private final ActivityResultLauncher<String[]> pickVideosLauncher =
             registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), uris -> {
                 if (uris != null && !uris.isEmpty() && getContext() != null) {
@@ -283,7 +317,8 @@ public class VideoFragment extends Fragment {
         switchFlipH = view.findViewById(R.id.switchFlipH);
         switchFlipV = view.findViewById(R.id.switchFlipV);
         switchClipReverse = view.findViewById(R.id.switchClipReverse);
-        switchClipReverseAudio = view.findViewById(R.id.switchClipReverseAudio);      layoutFillMode = view.findViewById(R.id.layoutVideoFillMode);
+        switchClipReverseAudio = view.findViewById(R.id.switchClipReverseAudio);
+        layoutFillMode = view.findViewById(R.id.layoutVideoFillMode);
         layoutCustomMp3Box = view.findViewById(R.id.layoutCustomMp3Box);
         layoutOrigVolBox = view.findViewById(R.id.layoutOrigVolBox);
         layoutCustomVolBox = view.findViewById(R.id.layoutCustomVolBox);
@@ -417,8 +452,13 @@ public class VideoFragment extends Fragment {
             if (isUpdatingUi) return;
             AudioUtils.VideoInfo clip = getActiveClip();
             if (clip != null) {
+                pauseVideoPreview();
                 clip.reverse = checked;
                 switchClipReverseAudio.setVisibility(checked ? View.VISIBLE : View.GONE);
+                long targetPos = checked ? clip.trimEndMs : clip.trimStartMs;
+                videoFilmstrip.setActivePlayhead(activeClipIndex, targetPos);
+                updateTimeReadout(targetPos);
+                seekPlayerExact(targetPos);
                 videoFilmstrip.invalidate();
                 applyTextureTransform();
             }
@@ -738,6 +778,7 @@ public class VideoFragment extends Fragment {
         isPlayingPreview = false;
         isPlayerPrepared = false;
         handler.removeCallbacks(previewUpdater);
+        handler.removeCallbacks(reversePreviewUpdater);
         if (mediaPlayer != null) {
             try {
                 if (mediaPlayer.isPlaying()) mediaPlayer.stop();
@@ -1114,10 +1155,20 @@ public class VideoFragment extends Fragment {
         AudioUtils.VideoInfo clip = getActiveClip();
         if (clip == null || mediaPlayer == null || !isPlayerPrepared) return;
         long cur = videoFilmstrip.getPlayheadMs();
-        if (cur < clip.trimStartMs || cur >= clip.trimEndMs - 150L) {
-            cur = clip.trimStartMs;
-            videoFilmstrip.setActivePlayhead(activeClipIndex, cur);
-            seekPlayerExact(cur);
+        if (clip.reverse) {
+            if (cur <= clip.trimStartMs + 150L || cur > clip.trimEndMs) {
+                cur = clip.trimEndMs;
+                videoFilmstrip.setActivePlayhead(activeClipIndex, cur);
+                updateTimeReadout(cur);
+                seekPlayerExact(cur);
+            }
+        } else {
+            if (cur < clip.trimStartMs || cur >= clip.trimEndMs - 150L) {
+                cur = clip.trimStartMs;
+                videoFilmstrip.setActivePlayhead(activeClipIndex, cur);
+                updateTimeReadout(cur);
+                seekPlayerExact(cur);
+            }
         }
         startVideoPlayback();
     }
@@ -1125,11 +1176,31 @@ public class VideoFragment extends Fragment {
     private void startVideoPlayback() {
         if (videoFilmstrip != null) videoFilmstrip.exitReorderMode();
         if (mediaPlayer == null || !isPlayerPrepared) return;
+        AudioUtils.VideoInfo clip = getActiveClip();
+        if (clip != null && clip.reverse) {
+            try {
+                if (mediaPlayer.isPlaying()) mediaPlayer.pause();
+            } catch (Exception ignored) {
+            }
+            isPlayingPreview = true;
+            btnCenterPlayPause.setImageResource(R.drawable.ic_pause);
+            btnQuickPlay.setText("Пауза");
+            reversePlayheadMs = videoFilmstrip.getPlayheadMs();
+            if (reversePlayheadMs <= clip.trimStartMs + 150L || reversePlayheadMs > clip.trimEndMs) {
+                reversePlayheadMs = clip.trimEndMs;
+            }
+            lastReverseTickMs = System.currentTimeMillis();
+            handler.removeCallbacks(previewUpdater);
+            handler.removeCallbacks(reversePreviewUpdater);
+            handler.post(reversePreviewUpdater);
+            return;
+        }
         try {
             mediaPlayer.start();
             isPlayingPreview = true;
             btnCenterPlayPause.setImageResource(R.drawable.ic_pause);
             btnQuickPlay.setText("Пауза");
+            handler.removeCallbacks(reversePreviewUpdater);
             handler.removeCallbacks(previewUpdater);
             handler.post(previewUpdater);
         } catch (Exception e) {
@@ -1140,6 +1211,7 @@ public class VideoFragment extends Fragment {
     private void pauseVideoPreview() {
         isPlayingPreview = false;
         handler.removeCallbacks(previewUpdater);
+        handler.removeCallbacks(reversePreviewUpdater);
         if (mediaPlayer != null && isPlayerPrepared) {
             try {
                 if (mediaPlayer.isPlaying()) mediaPlayer.pause();
