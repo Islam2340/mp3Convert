@@ -167,12 +167,23 @@ public class VideoFragment extends Fragment {
                         return;
                     }
                     int pos = mediaPlayer.getCurrentPosition();
-                    videoFilmstrip.setActivePlayhead(activeClipIndex, pos);
-                    updateTimeReadout(pos);
-                    if (pos >= clip.trimEndMs || !mediaPlayer.isPlaying()) {
-                        pauseVideoPreview();
+                    if (isPlayingReversedFile) {
+                        long mappedMs = Math.max(clip.trimStartMs, clip.trimEndMs - pos);
+                        videoFilmstrip.setActivePlayhead(activeClipIndex, mappedMs);
+                        updateTimeReadout(mappedMs);
+                        if (!mediaPlayer.isPlaying()) {
+                            pauseVideoPreview();
+                        } else {
+                            handler.postDelayed(this, 60);
+                        }
                     } else {
-                        handler.postDelayed(this, 60);
+                        videoFilmstrip.setActivePlayhead(activeClipIndex, pos);
+                        updateTimeReadout(pos);
+                        if (pos >= clip.trimEndMs || !mediaPlayer.isPlaying()) {
+                            pauseVideoPreview();
+                        } else {
+                            handler.postDelayed(this, 60);
+                        }
                     }
                 } catch (Exception ignored) {
                 }
@@ -182,6 +193,10 @@ public class VideoFragment extends Fragment {
 
     private long reversePlayheadMs = 0L;
     private long lastReverseTickMs = 0L;
+    private File reversePreviewFile = null;
+    private String reversePreviewKey = null;
+    private volatile boolean isGeneratingReversePreview = false;
+    private boolean isPlayingReversedFile = false;
 
     private final Runnable reversePreviewUpdater = new Runnable() {
         @Override
@@ -455,12 +470,14 @@ public class VideoFragment extends Fragment {
                 pauseVideoPreview();
                 clip.reverse = checked;
                 switchClipReverseAudio.setVisibility(checked ? View.VISIBLE : View.GONE);
-                long targetPos = checked ? clip.trimEndMs : clip.trimStartMs;
-                videoFilmstrip.setActivePlayhead(activeClipIndex, targetPos);
-                updateTimeReadout(targetPos);
-                seekPlayerExact(targetPos);
                 videoFilmstrip.invalidate();
                 applyTextureTransform();
+                if (checked) {
+                    prepareReversePreviewAndPlay(clip, false);
+                } else {
+                    isPlayingReversedFile = false;
+                    preparePlayerForClip(clip);
+                }
             }
         });
         switchClipReverseAudio.setOnCheckedChangeListener((b, checked) -> {
@@ -468,6 +485,11 @@ public class VideoFragment extends Fragment {
             AudioUtils.VideoInfo clip = getActiveClip();
             if (clip != null) {
                 clip.reverseAudio = checked;
+                if (clip.reverse) {
+                    pauseVideoPreview();
+                    clearReversePreviewCache();
+                    prepareReversePreviewAndPlay(clip, false);
+                }
             }
         });
 
@@ -752,7 +774,155 @@ public class VideoFragment extends Fragment {
         }
     }
 
+    private String buildReversePreviewKey(AudioUtils.VideoInfo clip) {
+        if (clip == null || clip.uri == null) return "";
+        return clip.uri.toString() + "|" + clip.trimStartMs + "|" + clip.trimEndMs + "|" + clip.reverseAudio;
+    }
+
+    private void clearReversePreviewCache() {
+        isPlayingReversedFile = false;
+        reversePreviewKey = null;
+        if (reversePreviewFile != null) {
+            //noinspection ResultOfMethodCallIgnored
+            reversePreviewFile.delete();
+            reversePreviewFile = null;
+        }
+    }
+
+    private void preparePlayerForReversedFile(AudioUtils.VideoInfo clip, File revFile, boolean autoPlay) {
+        releasePlayer();
+        if (clip == null || revFile == null || !revFile.exists() || previewSurface == null || getContext() == null) return;
+        try {
+            isPlayingReversedFile = true;
+            mediaPlayer = new MediaPlayer();
+            mediaPlayer.setDataSource(revFile.getAbsolutePath());
+            mediaPlayer.setSurface(previewSurface);
+            mediaPlayer.setOnPreparedListener(mp -> {
+                isPlayerPrepared = true;
+                videoNaturalW = mp.getVideoWidth();
+                videoNaturalH = mp.getVideoHeight();
+                boolean needOrig = (audioMode == AUDIO_ORIG || audioMode == AUDIO_MIX);
+                float vol = needOrig ? (origVolumePct / 100f) : 0f;
+                try { mp.setVolume(vol, vol); } catch (Exception ignored) {}
+                applyTextureTransform();
+                videoFilmstrip.setActivePlayhead(activeClipIndex, clip.trimEndMs);
+                updateTimeReadout(clip.trimEndMs);
+                if (autoPlay) {
+                    startVideoPlayback();
+                } else {
+                    seekPlayerExact(0);
+                }
+            });
+            mediaPlayer.setOnCompletionListener(mp -> pauseVideoPreview());
+            mediaPlayer.prepareAsync();
+        } catch (Exception e) {
+            isPlayingReversedFile = false;
+            preparePlayerForClip(clip);
+        }
+    }
+
+    private void prepareReversePreviewAndPlay(AudioUtils.VideoInfo clip, boolean autoPlay) {
+        if (clip == null || getContext() == null) return;
+        final String key = buildReversePreviewKey(clip);
+        if (reversePreviewFile != null && reversePreviewFile.exists() && key.equals(reversePreviewKey)) {
+            if (!isPlayingReversedFile || !isPlayerPrepared) {
+                preparePlayerForReversedFile(clip, reversePreviewFile, autoPlay);
+            } else if (autoPlay) {
+                startVideoPlayback();
+            }
+            return;
+        }
+        if (isGeneratingReversePreview) {
+            Toast.makeText(getContext(), "Подготовка предпросмотра реверса...", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        isGeneratingReversePreview = true;
+        Toast.makeText(getContext(), "Готовлю предпросмотр реверса со звуком...", Toast.LENGTH_SHORT).show();
+        final Context appCtx = requireContext().getApplicationContext();
+        final AudioUtils.VideoInfo snap = clip.copy();
+
+        executor.execute(() -> {
+            File inTmp = null;
+            File outTmp = null;
+            try {
+                inTmp = AudioUtils.copyUriToCacheWithExt(appCtx, snap.uri, "revprev_in", ".mp4");
+                outTmp = new File(appCtx.getCacheDir(), "revprev_out_" + System.currentTimeMillis() + ".mp4");
+
+                List<String> args = new ArrayList<>();
+                args.add("-y");
+                args.add("-ss");
+                args.add(String.format(Locale.US, "%.3f", snap.trimStartMs / 1000.0));
+                args.add("-t");
+                args.add(String.format(Locale.US, "%.3f", snap.getEffectiveDurationMs() / 1000.0));
+                args.add("-i");
+                args.add(inTmp.getAbsolutePath());
+                args.add("-vf");
+                args.add("scale='min(480,iw)':-2,fps=24,reverse,setpts=PTS-STARTPTS");
+                if (snap.hasAudio) {
+                    if (snap.reverseAudio) {
+                        args.add("-af");
+                        args.add("areverse,asetpts=PTS-STARTPTS");
+                    }
+                    args.add("-c:a");
+                    args.add("aac");
+                    args.add("-b:a");
+                    args.add("96k");
+                } else {
+                    args.add("-an");
+                }
+                args.add("-c:v");
+                args.add("libx264");
+                args.add("-preset");
+                args.add("ultrafast");
+                args.add("-crf");
+                args.add("28");
+                args.add("-pix_fmt");
+                args.add("yuv420p");
+                args.add(outTmp.getAbsolutePath());
+
+                var session = FFmpegKit.executeWithArguments(args.toArray(new String[0]));
+                //noinspection ResultOfMethodCallIgnored
+                inTmp.delete();
+
+                final File readyFile = (ReturnCode.isSuccess(session.getReturnCode()) && outTmp.exists() && outTmp.length() > 0) ? outTmp : null;
+                if (readyFile == null && outTmp.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    outTmp.delete();
+                }
+
+                runUi(() -> {
+                    isGeneratingReversePreview = false;
+                    AudioUtils.VideoInfo current = getActiveClip();
+                    if (readyFile != null && current != null && current.reverse && key.equals(buildReversePreviewKey(current))) {
+                        clearReversePreviewCache();
+                        reversePreviewFile = readyFile;
+                        reversePreviewKey = key;
+                        preparePlayerForReversedFile(current, readyFile, autoPlay);
+                    } else {
+                        if (readyFile != null) //noinspection ResultOfMethodCallIgnored
+                            readyFile.delete();
+                        if (autoPlay && current != null && current.reverse) {
+                            // Fallback to silent frame-stepping reverse if FFmpeg preview failed
+                            startVideoPlayback();
+                        }
+                    }
+                });
+            } catch (Exception e) {
+                if (inTmp != null) //noinspection ResultOfMethodCallIgnored
+                    inTmp.delete();
+                if (outTmp != null) //noinspection ResultOfMethodCallIgnored
+                    outTmp.delete();
+                runUi(() -> {
+                    isGeneratingReversePreview = false;
+                    if (autoPlay) startVideoPlayback();
+                });
+            }
+        });
+    }
+
     private void preparePlayerForClip(AudioUtils.VideoInfo clip) {
+        isPlayingReversedFile = false;
         releasePlayer();
         if (clip == null || previewSurface == null || getContext() == null) return;
         try {
@@ -763,6 +933,9 @@ public class VideoFragment extends Fragment {
                 isPlayerPrepared = true;
                 videoNaturalW = mp.getVideoWidth();
                 videoNaturalH = mp.getVideoHeight();
+                boolean needOrig = (audioMode == AUDIO_ORIG || audioMode == AUDIO_MIX);
+                float vol = needOrig ? (origVolumePct / 100f) : 0f;
+                try { mp.setVolume(vol, vol); } catch (Exception ignored) {}
                 applyTextureTransform();
                 seekPlayerExact(clip.trimStartMs);
                 updateTimeReadout(clip.trimStartMs);
@@ -1153,22 +1326,34 @@ public class VideoFragment extends Fragment {
             return;
         }
         AudioUtils.VideoInfo clip = getActiveClip();
-        if (clip == null || mediaPlayer == null || !isPlayerPrepared) return;
-        long cur = videoFilmstrip.getPlayheadMs();
+        if (clip == null) return;
         if (clip.reverse) {
+            String key = buildReversePreviewKey(clip);
+            if (!isPlayingReversedFile || reversePreviewFile == null || !reversePreviewFile.exists() || !key.equals(reversePreviewKey)) {
+                prepareReversePreviewAndPlay(clip, true);
+                return;
+            }
+            if (mediaPlayer == null || !isPlayerPrepared) return;
+            long cur = videoFilmstrip.getPlayheadMs();
             if (cur <= clip.trimStartMs + 150L || cur > clip.trimEndMs) {
                 cur = clip.trimEndMs;
                 videoFilmstrip.setActivePlayhead(activeClipIndex, cur);
                 updateTimeReadout(cur);
-                seekPlayerExact(cur);
+                seekPlayerExact(0);
+            } else {
+                long revSeek = Math.max(0L, clip.trimEndMs - cur);
+                seekPlayerExact(revSeek);
             }
-        } else {
-            if (cur < clip.trimStartMs || cur >= clip.trimEndMs - 150L) {
-                cur = clip.trimStartMs;
-                videoFilmstrip.setActivePlayhead(activeClipIndex, cur);
-                updateTimeReadout(cur);
-                seekPlayerExact(cur);
-            }
+            startVideoPlayback();
+            return;
+        }
+        if (mediaPlayer == null || !isPlayerPrepared) return;
+        long cur = videoFilmstrip.getPlayheadMs();
+        if (cur < clip.trimStartMs || cur >= clip.trimEndMs - 150L) {
+            cur = clip.trimStartMs;
+            videoFilmstrip.setActivePlayhead(activeClipIndex, cur);
+            updateTimeReadout(cur);
+            seekPlayerExact(cur);
         }
         startVideoPlayback();
     }
@@ -1177,7 +1362,7 @@ public class VideoFragment extends Fragment {
         if (videoFilmstrip != null) videoFilmstrip.exitReorderMode();
         if (mediaPlayer == null || !isPlayerPrepared) return;
         AudioUtils.VideoInfo clip = getActiveClip();
-        if (clip != null && clip.reverse) {
+        if (clip != null && clip.reverse && !isPlayingReversedFile) {
             try {
                 if (mediaPlayer.isPlaying()) mediaPlayer.pause();
             } catch (Exception ignored) {
