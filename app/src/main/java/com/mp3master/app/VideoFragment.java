@@ -134,8 +134,8 @@ public class VideoFragment extends Fragment {
     private View layoutWorkspace, layoutFillMode, layoutCustomMp3Box, layoutOrigVolBox, layoutCustomVolBox, layoutProgress;
     private TextView tvOrigVolLabel, tvCustomVolLabel;
     private Slider sliderOrigVolume, sliderCustomVolume;
-    private View panelTrim, panelRotate, panelFormat, panelText, panelAudio, panelSpeed, panelQuality, layoutTextTimeBox;
-    private ImageView iconToolTrim, iconToolRotate, iconToolFormat, iconToolText, iconToolAudio, iconToolSpeed, iconToolQuality;
+    private View panelTrim, panelRotate, panelFormat, panelText, panelAudio, panelSpeed, panelReverse, panelQuality, layoutTextTimeBox;
+    private ImageView iconToolTrim, iconToolRotate, iconToolFormat, iconToolText, iconToolAudio, iconToolSpeed, iconToolReverse, iconToolQuality;
     private View previewOuterBox, previewCanvasBox;
     private ImageView ivPreviewBlurBg;
     private TextureView texturePreview;
@@ -151,7 +151,7 @@ public class VideoFragment extends Fragment {
     private TextView tvActiveClipName, tvTotalTimelineDur, tvVideoPreviewBadge, tvActiveTrimRange, tvVideoZoomLabel;
     private TextView tvVideoStart, tvVideoDuration, tvVideoEnd, tvCustomAudioName, tvStatus, tvResultInfo;
     private ChipGroup chipGroupRotate;
-    private MaterialSwitch switchFlipH, switchFlipV;
+    private MaterialSwitch switchFlipH, switchFlipV, switchClipReverse, switchClipReverseAudio;
     private TextInputEditText etOutputName;
     private MaterialButton btnQuickPlay, btnVideoUndo, btnStartExport, btnExtractMp3, btnCancel;
     private LinearProgressIndicator progressBar;
@@ -264,6 +264,7 @@ public class VideoFragment extends Fragment {
         layoutTextTimeBox = view.findViewById(R.id.layoutTextTimeBox);
         panelAudio = view.findViewById(R.id.panelAudio);
         panelSpeed = view.findViewById(R.id.panelSpeed);
+        panelReverse = view.findViewById(R.id.panelReverse);
         panelQuality = view.findViewById(R.id.panelQuality);
 
         iconToolTrim = view.findViewById(R.id.iconToolTrim);
@@ -272,6 +273,7 @@ public class VideoFragment extends Fragment {
         iconToolText = view.findViewById(R.id.iconToolText);
         iconToolAudio = view.findViewById(R.id.iconToolAudio);
         iconToolSpeed = view.findViewById(R.id.iconToolSpeed);
+        iconToolReverse = view.findViewById(R.id.iconToolReverse);
         iconToolQuality = view.findViewById(R.id.iconToolQuality);
 
         tvVideoStart = view.findViewById(R.id.tvVideoStart);
@@ -377,7 +379,8 @@ public class VideoFragment extends Fragment {
         view.findViewById(R.id.toolText).setOnClickListener(v -> selectTool(3));
         view.findViewById(R.id.toolAudio).setOnClickListener(v -> selectTool(4));
         view.findViewById(R.id.toolSpeed).setOnClickListener(v -> selectTool(5));
-        view.findViewById(R.id.toolQuality).setOnClickListener(v -> selectTool(6));
+        view.findViewById(R.id.toolReverse).setOnClickListener(v -> selectTool(6));
+        view.findViewById(R.id.toolQuality).setOnClickListener(v -> selectTool(7));
 
         setupTextOverlayControls(view);
 
@@ -407,6 +410,23 @@ public class VideoFragment extends Fragment {
             if (clip != null) {
                 clip.flipV = checked;
                 applyTextureTransform();
+            }
+        });
+        switchClipReverse.setOnCheckedChangeListener((b, checked) -> {
+            if (isUpdatingUi) return;
+            AudioUtils.VideoInfo clip = getActiveClip();
+            if (clip != null) {
+                clip.reverse = checked;
+                switchClipReverseAudio.setVisibility(checked ? View.VISIBLE : View.GONE);
+                videoFilmstrip.invalidate();
+                applyTextureTransform();
+            }
+        });
+        switchClipReverseAudio.setOnCheckedChangeListener((b, checked) -> {
+            if (isUpdatingUi) return;
+            AudioUtils.VideoInfo clip = getActiveClip();
+            if (clip != null) {
+                clip.reverseAudio = checked;
             }
         });
 
@@ -813,6 +833,7 @@ public class VideoFragment extends Fragment {
         if (rot != 0) { if (b.length() > 0) b.append(" • "); b.append(rot).append("°"); }
         if (clip.flipH) { if (b.length() > 0) b.append(" "); b.append("↔"); }
         if (clip.flipV) { if (b.length() > 0) b.append(" "); b.append("↕"); }
+        if (clip.reverse) { if (b.length() > 0) b.append(" • "); b.append("◀◀ Реверс"); }
         if (b.length() > 0) {
             tvVideoPreviewBadge.setText(b.toString());
             tvVideoPreviewBadge.setVisibility(View.VISIBLE);
@@ -975,9 +996,10 @@ public class VideoFragment extends Fragment {
         panelText.setVisibility(idx == 3 ? View.VISIBLE : View.GONE);
         panelAudio.setVisibility(idx == 4 ? View.VISIBLE : View.GONE);
         panelSpeed.setVisibility(idx == 5 ? View.VISIBLE : View.GONE);
-        panelQuality.setVisibility(idx == 6 ? View.VISIBLE : View.GONE);
+        panelReverse.setVisibility(idx == 6 ? View.VISIBLE : View.GONE);
+        panelQuality.setVisibility(idx == 7 ? View.VISIBLE : View.GONE);
 
-        ImageView[] icons = new ImageView[]{iconToolTrim, iconToolRotate, iconToolFormat, iconToolText, iconToolAudio, iconToolSpeed, iconToolQuality};
+        ImageView[] icons = new ImageView[]{iconToolTrim, iconToolRotate, iconToolFormat, iconToolText, iconToolAudio, iconToolSpeed, iconToolReverse, iconToolQuality};
         int primaryColor = ContextCompat.getColor(requireContext(), R.color.primary);
         int onPrimaryColor = ContextCompat.getColor(requireContext(), R.color.on_primary);
         for (int i = 0; i < icons.length; i++) {
@@ -1031,6 +1053,9 @@ public class VideoFragment extends Fragment {
 
         switchFlipH.setChecked(clip.flipH);
         switchFlipV.setChecked(clip.flipV);
+        switchClipReverse.setChecked(clip.reverse);
+        switchClipReverseAudio.setChecked(clip.reverseAudio);
+        switchClipReverseAudio.setVisibility(clip.reverse ? View.VISIBLE : View.GONE);
         isUpdatingUi = false;
 
         updateTrimLabels();
@@ -1304,6 +1329,7 @@ public class VideoFragment extends Fragment {
                 && snapshot.get(0).extraRotateDeg == 0
                 && !snapshot.get(0).flipH
                 && !snapshot.get(0).flipV
+                && !snapshot.get(0).reverse
                 && fAspect == ASPECT_ORIG
                 && !fHasManualCrop
                 && !fHasText
@@ -1412,6 +1438,7 @@ public class VideoFragment extends Fragment {
                         }
                         String prefix = baseV.isEmpty() ? ("[" + i + ":v]") : ("[" + i + ":v]" + String.join(",", baseV) + ",");
 
+                        String revV = c.reverse ? ",reverse,setpts=PTS-STARTPTS" : "";
                         if (fFill == FILL_BLUR && fAspect != ASPECT_ORIG) {
                             fc.append(prefix)
                               .append("split=2[bg").append(i).append("][fg").append(i).append("];")
@@ -1420,17 +1447,17 @@ public class VideoFragment extends Fragment {
                               .append(",boxblur=20:5[bgb").append(i).append("];")
                               .append("[fg").append(i).append("]scale=").append(W).append(":").append(H)
                               .append(":force_original_aspect_ratio=decrease[fgf").append(i).append("];")
-                              .append("[bgb").append(i).append("][fgf").append(i).append("]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p[v").append(i).append("];");
+                              .append("[bgb").append(i).append("][fgf").append(i).append("]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,format=yuv420p").append(revV).append("[v").append(i).append("];");
                         } else if (fFill == FILL_CROP && fAspect != ASPECT_ORIG) {
                             fc.append(prefix)
                               .append("scale=").append(W).append(":").append(H)
                               .append(":force_original_aspect_ratio=increase,crop=").append(W).append(":").append(H)
-                              .append(",setsar=1,fps=30,format=yuv420p[v").append(i).append("];");
+                              .append(",setsar=1,fps=30,format=yuv420p").append(revV).append("[v").append(i).append("];");
                         } else {
                             fc.append(prefix)
                               .append("scale=").append(W).append(":").append(H)
                               .append(":force_original_aspect_ratio=decrease,pad=").append(W).append(":").append(H)
-                              .append(":(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p[v").append(i).append("];");
+                              .append(":(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p").append(revV).append("[v").append(i).append("];");
                         }
 
                         if (includeOrigAudio) {
@@ -1439,7 +1466,11 @@ public class VideoFragment extends Fragment {
                                 if (Math.abs(fSpeed - 1.0) > 0.01) {
                                     fc.append("atempo=").append(String.format(Locale.US, "%.2f", fSpeed)).append(",");
                                 }
-                                fc.append("aformat=sample_rates=44100:channel_layouts=stereo[a").append(i).append("];");
+                                fc.append("aformat=sample_rates=44100:channel_layouts=stereo");
+                                if (c.reverse && c.reverseAudio) {
+                                    fc.append(",areverse,asetpts=PTS-STARTPTS");
+                                }
+                                fc.append("[a").append(i).append("];");
                             } else {
                                 double dSec = Math.max(0.3, (c.getEffectiveDurationMs() / 1000.0) / fSpeed);
                                 fc.append("anullsrc=r=44100:cl=stereo,atrim=0:")
