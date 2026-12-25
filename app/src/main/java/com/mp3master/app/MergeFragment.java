@@ -39,9 +39,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MergeFragment extends Fragment {
 
     private static final int TRANS_DIRECT = 0;
-    private static final int TRANS_PAUSE_1S = 1;
-    private static final int TRANS_PAUSE_2S = 2;
-    private static final int TRANS_CROSSFADE = 3;
+    private static final int TRANS_PAUSE_02S = 1;
+    private static final int TRANS_PAUSE_04S = 2;
+    private static final int TRANS_PAUSE_06S = 3;
+    private static final int TRANS_PAUSE_08S = 4;
+    private static final int TRANS_PAUSE_1S = 5;
+    private static final int TRANS_CROSSFADE = 6;
+
+    private static double getPauseSeconds(int transMode) {
+        switch (transMode) {
+            case TRANS_PAUSE_02S: return 0.2;
+            case TRANS_PAUSE_04S: return 0.4;
+            case TRANS_PAUSE_06S: return 0.6;
+            case TRANS_PAUSE_08S: return 0.8;
+            case TRANS_PAUSE_1S:  return 1.0;
+            default: return 0.0;
+        }
+    }
 
     private final List<AudioUtils.AudioInfo> mergeItems = new ArrayList<>();
     private MergeAdapter adapter;
@@ -89,7 +103,7 @@ public class MergeFragment extends Fragment {
         DrumPickerView drumTransition = view.findViewById(R.id.drumMergeTransition);
         final int[] mergeBitrates = new int[]{96, 128, 192, 256, 320};
         drumBitrate.setItems(new String[]{"96 кбит/с", "128 кбит/с", "192 кбит/с", "256 кбит/с", "320 кбит/с"}, 2);
-        drumTransition.setItems(new String[]{"Встык", "Пауза 1с", "Пауза 2с", "Кроссфейд 1.5с"}, 0);
+        drumTransition.setItems(new String[]{"Встык", "Пауза 0.2с", "Пауза 0.4с", "Пауза 0.6с", "Пауза 0.8с", "Пауза 1с", "Кроссфейд 1.5с"}, 0);
         etOutputName = view.findViewById(R.id.etMergeOutputName);
         btnStartMerge = view.findViewById(R.id.btnStartMerge);
         btnCancelMerge = view.findViewById(R.id.btnCancelMerge);
@@ -229,8 +243,9 @@ public class MergeFragment extends Fragment {
                 String t2 = String.format(Locale.US, "%.3f", clip2DurMs / 1000.0);
 
                 String filterComplex;
-                if (transMode == TRANS_PAUSE_1S || transMode == TRANS_PAUSE_2S) {
-                    String pauseDur = (transMode == TRANS_PAUSE_1S) ? "1.0" : "2.0";
+                double previewPauseSec = getPauseSeconds(transMode);
+                if (previewPauseSec > 0.0) {
+                    String pauseDur = String.format(Locale.US, "%.1f", previewPauseSec);
                     filterComplex =
                             "[0:a]aformat=sample_rates=44100:channel_layouts=stereo[a0];" +
                             "anullsrc=r=44100:cl=stereo,atrim=0:" + pauseDur + ",asetpts=PTS-STARTPTS[s0];" +
@@ -416,10 +431,9 @@ public class MergeFragment extends Fragment {
         }
         int seams = snapshot.size() - 1;
         double cfSec = 1.5;
-        if (transMode == TRANS_PAUSE_1S) {
-            totalDurMs += seams * 1000L;
-        } else if (transMode == TRANS_PAUSE_2S) {
-            totalDurMs += seams * 2000L;
+        double mergePauseSec = getPauseSeconds(transMode);
+        if (mergePauseSec > 0.0) {
+            totalDurMs += Math.round(seams * mergePauseSec * 1000.0);
         } else if (transMode == TRANS_CROSSFADE) {
             if (minClipMs == Long.MAX_VALUE) minClipMs = 4000L;
             cfSec = Math.min(1.5, Math.max(0.2, (minClipMs / 1000.0) * 0.4));
@@ -473,8 +487,9 @@ public class MergeFragment extends Fragment {
                     filter.append("aformat=sample_rates=44100:channel_layouts=stereo[a").append(i).append("];");
                 }
 
-                if (transMode == TRANS_PAUSE_1S || transMode == TRANS_PAUSE_2S) {
-                    String pauseStr = (transMode == TRANS_PAUSE_1S) ? "1.0" : "2.0";
+                double pauseSec = getPauseSeconds(transMode);
+                if (pauseSec > 0.0) {
+                    String pauseStr = String.format(Locale.US, "%.1f", pauseSec);
                     StringBuilder concatInputs = new StringBuilder();
                     for (int i = 0; i < count; i++) {
                         concatInputs.append("[a").append(i).append("]");
