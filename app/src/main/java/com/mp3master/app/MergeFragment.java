@@ -192,7 +192,7 @@ public class MergeFragment extends Fragment {
         });
         view.findViewById(R.id.btnMergeShare).setOnClickListener(v -> {
             if (lastSavedUri != null && getContext() != null) {
-                AudioUtils.shareAudio(getContext(), lastSavedUri);
+                AudioUtils.openSaveFolder(getContext(), false);
             }
         });
 
