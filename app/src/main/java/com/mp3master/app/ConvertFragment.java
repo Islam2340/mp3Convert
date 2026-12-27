@@ -133,7 +133,7 @@ public class ConvertFragment extends Fragment {
         });
         btnShare.setOnClickListener(v -> {
             if (lastSavedUri != null && getContext() != null) {
-                AudioUtils.shareAudio(getContext(), lastSavedUri);
+                AudioUtils.openSaveFolder(getContext(), false);
             }
         });
 
