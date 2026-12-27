@@ -68,7 +68,7 @@ public class ReplaceFragment extends Fragment {
     }
 
     private short[] surahPcm = null;
-    private short[] undoPcm = null;
+    private File undoFile = null;
     private final List<BatchFragment> fragments = new ArrayList<>();
     private int selectedBatchIndex = 0;
     private boolean isUpdatingRangeInputs = false;
@@ -211,8 +211,8 @@ public class ReplaceFragment extends Fragment {
             }
         });
         view.findViewById(R.id.btnReplaceShare).setOnClickListener(v -> {
-            if (lastSavedUri != null && getContext() != null) {
-                AudioUtils.shareAudio(getContext(), lastSavedUri);
+            if (getContext() != null) {
+                AudioUtils.openSaveFolder(getContext(), false);
             }
         });
 
@@ -350,7 +350,7 @@ public class ReplaceFragment extends Fragment {
                 float[] peaks = AudioReplaceEngine.computeWaveformPeaks(pcm, 2400);
                 surahPcm = pcm;
                 surahWavePeaks = peaks;
-                undoPcm = null;
+                clearUndoFile();
                 surahFeat = null;
                 double sec = (double) pcm.length / SR;
                 runUi(() -> {
@@ -953,102 +953,179 @@ public class ReplaceFragment extends Fragment {
         playPcm(preview);
     }
 
+    private void clearUndoFile() {
+        if (undoFile != null) {
+            //noinspection ResultOfMethodCallIgnored
+            undoFile.delete();
+            undoFile = null;
+        }
+    }
+
+    private void writePcmToFile(short[] pcm, File file) throws IOException {
+        try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(file))) {
+            byte[] buf = new byte[32768];
+            int bi = 0;
+            for (short s : pcm) {
+                buf[bi++] = (byte) (s & 0xFF);
+                buf[bi++] = (byte) ((s >> 8) & 0xFF);
+                if (bi >= buf.length) {
+                    bos.write(buf, 0, bi);
+                    bi = 0;
+                }
+            }
+            if (bi > 0) bos.write(buf, 0, bi);
+        }
+    }
+
+    private short[] readPcmFromFile(File file) throws IOException {
+        int sampleCount = (int) (file.length() / 2L);
+        short[] pcm = new short[sampleCount];
+        byte[] buf = new byte[32768];
+        int sampleIdx = 0;
+        try (BufferedInputStream bis = new BufferedInputStream(new FileInputStream(file))) {
+            int read;
+            while ((read = bis.read(buf)) > 0) {
+                int pairs = read / 2;
+                for (int i = 0; i < pairs && sampleIdx < sampleCount; i++) {
+                    int lo = buf[i * 2] & 0xFF;
+                    int hi = buf[i * 2 + 1];
+                    pcm[sampleIdx++] = (short) ((hi << 8) | lo);
+                }
+            }
+        }
+        return pcm;
+    }
+
     private void applyReplacement() {
-        if (surahPcm == null || fragments.isEmpty()) {
+        if (surahPcm == null || fragments.isEmpty() || getContext() == null) {
             setStatus("Выберите основное аудио и отрывки.", null);
             return;
         }
         stopAudio();
 
-        if (fragments.size() == 1) {
+        final List<int[]> ranges = new ArrayList<>();
+        final List<short[]> frags = new ArrayList<>();
+        final boolean isSingle = (fragments.size() == 1);
+
+        if (isSingle) {
             int[] r = parseRange();
             if (r == null) return;
-            int a = r[0], b = r[1];
-            undoPcm = surahPcm;
-            short[] before = Arrays.copyOfRange(surahPcm, 0, a);
-            short[] matched = AudioReplaceEngine.matchVolume(surahPcm, a, b, fragments.get(0).pcm);
-            short[] after = Arrays.copyOfRange(surahPcm, b, surahPcm.length);
-            surahPcm = AudioReplaceEngine.joinWithCrossfade(Arrays.asList(before, matched, after), SR);
-            surahWavePeaks = AudioReplaceEngine.computeWaveformPeaks(surahPcm, 2400);
-            surahFeat = null;
-            cardResult.setVisibility(View.GONE);
-            layoutCandidates.removeAllViews();
-            if (switchShowWave.isChecked()) {
-                syncTimelineFromInputs(false);
+            ranges.add(r);
+            frags.add(AudioReplaceEngine.matchVolume(surahPcm, r[0], r[1], fragments.get(0).pcm));
+        } else {
+            List<BatchFragment> toApply = new ArrayList<>();
+            for (BatchFragment f : fragments) {
+                if (f.found) toApply.add(f);
             }
-            setStatus("Заменено! Можно искать следующий отрывок или сохранить результат.", 0);
-            refreshButtons();
-            return;
-        }
-
-        // Batch apply all remaining found fragments in chronological order
-        List<BatchFragment> toApply = new ArrayList<>();
-        for (BatchFragment f : fragments) {
-            if (f.found) toApply.add(f);
-        }
-        if (toApply.isEmpty()) {
-            setStatus("Сначала нажмите «Найти все места».", null);
-            return;
-        }
-
-        Collections.sort(toApply, Comparator.comparingDouble(f -> f.startSec));
-
-        undoPcm = surahPcm;
-        List<short[]> parts = new ArrayList<>();
-        int cursor = 0;
-        int appliedCount = 0;
-
-        for (BatchFragment f : toApply) {
-            int a = Math.max(0, Math.min(surahPcm.length, (int) Math.floor(f.startSec * SR)));
-            int b = Math.max(a, Math.min(surahPcm.length, (int) Math.floor(f.endSec * SR)));
-            if (a < cursor || b <= a) {
-                continue;
+            if (toApply.isEmpty()) {
+                setStatus("Сначала нажмите «Найти все места».", null);
+                return;
             }
-            if (a > cursor) {
-                parts.add(Arrays.copyOfRange(surahPcm, cursor, a));
+            Collections.sort(toApply, Comparator.comparingDouble(f -> f.startSec));
+            int cursor = 0;
+            for (BatchFragment f : toApply) {
+                int a = Math.max(0, Math.min(surahPcm.length, (int) Math.floor(f.startSec * SR)));
+                int b = Math.max(a, Math.min(surahPcm.length, (int) Math.floor(f.endSec * SR)));
+                if (a < cursor || b <= a) continue;
+                ranges.add(new int[]{a, b});
+                frags.add(AudioReplaceEngine.matchVolume(surahPcm, a, b, f.pcm));
+                cursor = b;
             }
-            parts.add(AudioReplaceEngine.matchVolume(surahPcm, a, b, f.pcm));
-            cursor = b;
-            appliedCount++;
+            if (ranges.isEmpty()) {
+                setStatus("Не удалось применить замены.", 0);
+                return;
+            }
         }
 
-        if (cursor < surahPcm.length) {
-            parts.add(Arrays.copyOfRange(surahPcm, cursor, surahPcm.length));
-        }
+        final int appliedCount = ranges.size();
+        final Context appCtx = requireContext().getApplicationContext();
+        btnApplyReplace.setEnabled(false);
+        btnSave.setEnabled(false);
+        btnFindPlace.setEnabled(false);
+        setStatus("Применяю замену…", 50);
 
-        if (appliedCount == 0) {
-            undoPcm = null;
-            setStatus("Не удалось применить замены.", 0);
-            return;
-        }
-
-        surahPcm = AudioReplaceEngine.joinWithCrossfade(parts, SR);
-        surahWavePeaks = AudioReplaceEngine.computeWaveformPeaks(surahPcm, 2400);
+        // Free heavy feature cache before allocating output array
         surahFeat = null;
-        fragments.clear();
-        updateFragmentInfoUi();
-        cardResult.setVisibility(View.GONE);
-        layoutCandidates.removeAllViews();
-        if (switchShowWave.isChecked()) {
-            syncTimelineFromInputs(false);
-        }
-        setStatus("Готово! Заменено отрывков: " + appliedCount + ". Теперь можно сохранить MP3.", 0);
-        refreshButtons();
+
+        executor.execute(() -> {
+            try {
+                // Save undo snapshot to disk instead of holding a second huge array in RAM
+                clearUndoFile();
+                File uFile = new File(appCtx.getCacheDir(), "rep_undo_" + System.currentTimeMillis() + ".pcm");
+                writePcmToFile(surahPcm, uFile);
+                undoFile = uFile;
+
+                short[] result = AudioReplaceEngine.applyReplacements(surahPcm, ranges, frags, SR);
+                surahPcm = result;
+                surahWavePeaks = AudioReplaceEngine.computeWaveformPeaks(surahPcm, 2400);
+
+                runUi(() -> {
+                    btnApplyReplace.setEnabled(true);
+                    if (!isSingle) {
+                        fragments.clear();
+                        selectedBatchIndex = 0;
+                        tvEditingFragLabel.setVisibility(View.GONE);
+                        updateFragmentInfoUi();
+                    }
+                    cardResult.setVisibility(View.GONE);
+                    layoutCandidates.removeAllViews();
+                    if (switchShowWave.isChecked()) {
+                        syncTimelineFromInputs(false);
+                    }
+                    if (isSingle) {
+                        setStatus("Заменено! Можно искать следующий отрывок или сохранить результат.", 0);
+                    } else {
+                        setStatus("Готово! Заменено отрывков: " + appliedCount + ". Теперь можно сохранить MP3.", 0);
+                    }
+                    refreshButtons();
+                });
+            } catch (OutOfMemoryError oom) {
+                runUi(() -> {
+                    btnApplyReplace.setEnabled(true);
+                    setStatus("Недостаточно памяти для такого большого файла.", 0);
+                    refreshButtons();
+                });
+            } catch (Exception e) {
+                runUi(() -> {
+                    btnApplyReplace.setEnabled(true);
+                    setStatus("Ошибка замены: " + e.getMessage(), 0);
+                    refreshButtons();
+                });
+            }
+        });
     }
 
     private void undoReplacement() {
-        if (undoPcm == null) return;
+        if (undoFile == null || !undoFile.exists()) return;
         stopAudio();
-        surahPcm = undoPcm;
-        undoPcm = null;
-        surahWavePeaks = AudioReplaceEngine.computeWaveformPeaks(surahPcm, 2400);
+        btnUndo.setEnabled(false);
+        setStatus("Отменяю последнюю замену…", 30);
         surahFeat = null;
-        cardResult.setVisibility(View.GONE);
-        if (switchShowWave.isChecked()) {
-            syncTimelineFromInputs(false);
-        }
-        setStatus("Последняя замена отменена.", 0);
-        refreshButtons();
+        final File f = undoFile;
+        undoFile = null;
+
+        executor.execute(() -> {
+            try {
+                short[] restored = readPcmFromFile(f);
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+                surahPcm = restored;
+                surahWavePeaks = AudioReplaceEngine.computeWaveformPeaks(surahPcm, 2400);
+                runUi(() -> {
+                    cardResult.setVisibility(View.GONE);
+                    if (switchShowWave.isChecked()) {
+                        syncTimelineFromInputs(false);
+                    }
+                    setStatus("Последняя замена отменена.", 0);
+                    refreshButtons();
+                });
+            } catch (Exception e) {
+                runUi(() -> {
+                    setStatus("Не удалось отменить: " + e.getMessage(), 0);
+                    refreshButtons();
+                });
+            }
+        });
     }
 
     private void saveResultMp3() {
@@ -1244,7 +1321,7 @@ public class ReplaceFragment extends Fragment {
         }
 
         btnSave.setEnabled(surahPcm != null);
-        btnUndo.setEnabled(undoPcm != null);
+        btnUndo.setEnabled(undoFile != null && undoFile.exists());
         btnCancelReplace.setEnabled(true);
         updateSizeHint();
     }
