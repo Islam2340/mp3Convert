@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.widget.Toast;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
@@ -605,4 +606,33 @@ public class AudioUtils {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         context.startActivity(Intent.createChooser(intent, "Поделиться видео"));
     }
+
+    public static void openSaveFolder(Context context, boolean isVideo) {
+        if (context == null) return;
+        Uri customTree = getSaveFolderUri(context);
+        try {
+            Uri targetUri;
+            if (customTree != null) {
+                targetUri = customTree;
+            } else {
+                String rel = isVideo ? "Movies%2FMP3Master" : "Music%2FMP3Master";
+                targetUri = Uri.parse("content://com.android.externalstorage.documents/document/primary:" + rel);
+            }
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(targetUri, "vnd.android.document/directory");
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            context.startActivity(intent);
+        } catch (Exception e1) {
+            try {
+                Intent fallback = new Intent(Intent.ACTION_VIEW);
+                Uri rootUri = Uri.parse("content://com.android.externalstorage.documents/root/primary");
+                fallback.setDataAndType(rootUri, "vnd.android.document/root");
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(fallback);
+            } catch (Exception e2) {
+                Toast.makeText(context, "Папка: " + getSaveFolderDisplayName(context), Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
 }
