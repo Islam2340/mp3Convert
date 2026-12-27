@@ -453,4 +453,125 @@ public class AudioReplaceEngine {
         }
         return peaks;
     }
+
+    /**
+     * Memory-efficient replacement builder: allocates only ONE output array
+     * without copying slices of the original audio (prevents OOM on 30+ min files).
+     */
+    public static short[] applyReplacements(
+            short[] surah, List<int[]> ranges, List<short[]> frags, int sr
+    ) {
+        int n = (int) Math.floor(sr * 0.015);
+        int count = ranges.size();
+
+        // Build segment descriptors: positive index = frag[i], negative = surah slice
+        // First calculate exact output length
+        int totalLen = 0;
+        int cursor = 0;
+        int prevSegLen = 0;
+        boolean hasPrev = false;
+
+        for (int i = 0; i < count; i++) {
+            int a = ranges.get(i)[0];
+            int b = ranges.get(i)[1];
+            short[] frag = frags.get(i);
+
+            int beforeLen = a - cursor;
+            if (beforeLen > 0) {
+                if (hasPrev && beforeLen >= 2 * n && prevSegLen >= 2 * n) {
+                    totalLen -= n;
+                }
+                totalLen += beforeLen;
+                prevSegLen = beforeLen;
+                hasPrev = true;
+            }
+
+            int fragLen = frag.length;
+            if (fragLen > 0) {
+                if (hasPrev && fragLen >= 2 * n && prevSegLen >= 2 * n) {
+                    totalLen -= n;
+                }
+                totalLen += fragLen;
+                prevSegLen = fragLen;
+                hasPrev = true;
+            }
+            cursor = b;
+        }
+
+        int tailLen = surah.length - cursor;
+        if (tailLen > 0) {
+            if (hasPrev && tailLen >= 2 * n && prevSegLen >= 2 * n) {
+                totalLen -= n;
+            }
+            totalLen += tailLen;
+        }
+
+        short[] out = new short[Math.max(0, totalLen)];
+        int pos = 0;
+        cursor = 0;
+        prevSegLen = 0;
+        hasPrev = false;
+
+        for (int i = 0; i < count; i++) {
+            int a = ranges.get(i)[0];
+            int b = ranges.get(i)[1];
+            short[] frag = frags.get(i);
+
+            int beforeLen = a - cursor;
+            if (beforeLen > 0) {
+                if (hasPrev && beforeLen >= 2 * n && prevSegLen >= 2 * n) {
+                    pos -= n;
+                    for (int k = 0; k < n; k++) {
+                        float f = (float) k / n;
+                        int blended = Math.round(out[pos + k] * (1f - f) + surah[cursor + k] * f);
+                        out[pos + k] = (short) Math.max(-32768, Math.min(32767, blended));
+                    }
+                    System.arraycopy(surah, cursor + n, out, pos + n, beforeLen - n);
+                    pos += beforeLen;
+                } else {
+                    System.arraycopy(surah, cursor, out, pos, beforeLen);
+                    pos += beforeLen;
+                }
+                prevSegLen = beforeLen;
+                hasPrev = true;
+            }
+
+            int fragLen = frag.length;
+            if (fragLen > 0) {
+                if (hasPrev && fragLen >= 2 * n && prevSegLen >= 2 * n) {
+                    pos -= n;
+                    for (int k = 0; k < n; k++) {
+                        float f = (float) k / n;
+                        int blended = Math.round(out[pos + k] * (1f - f) + frag[k] * f);
+                        out[pos + k] = (short) Math.max(-32768, Math.min(32767, blended));
+                    }
+                    System.arraycopy(frag, n, out, pos + n, fragLen - n);
+                    pos += fragLen;
+                } else {
+                    System.arraycopy(frag, 0, out, pos, fragLen);
+                    pos += fragLen;
+                }
+                prevSegLen = fragLen;
+                hasPrev = true;
+            }
+            cursor = b;
+        }
+
+        if (tailLen > 0) {
+            if (hasPrev && tailLen >= 2 * n && prevSegLen >= 2 * n) {
+                pos -= n;
+                for (int k = 0; k < n; k++) {
+                    float f = (float) k / n;
+                    int blended = Math.round(out[pos + k] * (1f - f) + surah[cursor + k] * f);
+                    out[pos + k] = (short) Math.max(-32768, Math.min(32767, blended));
+                }
+                System.arraycopy(surah, cursor + n, out, pos + n, tailLen - n);
+            } else {
+                System.arraycopy(surah, cursor, out, pos, tailLen);
+            }
+        }
+
+        return out;
+    }
+
 }
