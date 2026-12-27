@@ -573,8 +573,7 @@ public class VideoFragment extends Fragment {
         });
         view.findViewById(R.id.btnVideoShareResult).setOnClickListener(v -> {
             if (lastResultUri != null && getContext() != null) {
-                if (lastResultIsVideo) AudioUtils.shareVideo(getContext(), lastResultUri);
-                else AudioUtils.shareAudio(getContext(), lastResultUri);
+                AudioUtils.openSaveFolder(getContext(), lastResultIsVideo);
             }
         });
 
