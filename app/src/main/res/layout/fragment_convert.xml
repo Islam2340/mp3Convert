@@ -96,7 +96,8 @@
 
                 <com.mp3master.app.DrumPickerView
                     android:id="@+id/drumConvertBitrate"
-                    android:layout_width="match_parent"
+                    android:layout_width="176dp"
+                    android:layout_gravity="end"
                     android:layout_height="128dp"
                     android:layout_marginTop="10dp" />
 
@@ -227,7 +228,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
-                        android:text="Поделиться" />
+                        android:text="Открыть папку" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
