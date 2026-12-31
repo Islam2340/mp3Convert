@@ -166,6 +166,10 @@ public class TrimEditorController {
         updateLabels();
     }
 
+    public AudioTimelineView getTimeline() {
+        return timeline;
+    }
+
     public long getStartMs() {
         return timeline.getTrimStartMs();
     }
