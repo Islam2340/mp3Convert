@@ -7,6 +7,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
@@ -23,11 +24,16 @@ public class AudioTimelineView extends View {
         void onScaleChanged(float secondsPerCm, boolean isFitAll);
     }
 
+    public interface OnSwipeCutListener {
+        void onSwipeCutSelectedRange(long startMs, long endMs);
+    }
+
     private static final int MODE_NONE = 0;
     private static final int MODE_START_HANDLE = 1;
     private static final int MODE_END_HANDLE = 2;
     private static final int MODE_PLAYHEAD = 3;
     private static final int MODE_PAN = 4;
+    private static final int MODE_SWIPE_CUT = 5;
 
     private long durationMs = 60000;
     private long trimStartMs = 0;
@@ -52,11 +58,19 @@ public class AudioTimelineView extends View {
 
     private int dragMode = MODE_NONE;
     private float downX = 0f;
+    private float downY = 0f;
     private float lastX = 0f;
+    private float swipeOffsetY = 0f;
+    private float deleteThresholdPx;
     private boolean movedBeyondSlop = false;
+
+    private final List<long[]> cutRegions = new ArrayList<>();
+    private final Paint cutRegionPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint swipeCutPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private ScaleGestureDetector scaleDetector;
     private OnTimelineChangeListener listener;
+    private OnSwipeCutListener swipeCutListener;
 
     private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rulerBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -99,6 +113,9 @@ public class AudioTimelineView extends View {
         rulerHeight = 24f * density;
         scrollBarAreaHeight = 12f * density;
         handleTouchRadius = 26f * density;
+        deleteThresholdPx = 42f * density;
+        cutRegionPaint.setColor(Color.parseColor("#66DC2626"));
+        swipeCutPaint.setColor(Color.parseColor("#88DC2626"));
 
         int primary = ContextCompat.getColor(context, R.color.primary);
         int surfaceBg = ContextCompat.getColor(context, R.color.surface_bg);
@@ -152,6 +169,18 @@ public class AudioTimelineView extends View {
 
     public void setListener(OnTimelineChangeListener listener) {
         this.listener = listener;
+    }
+
+    public void setOnSwipeCutListener(OnSwipeCutListener swipeCutListener) {
+        this.swipeCutListener = swipeCutListener;
+    }
+
+    public void setCutRegions(List<long[]> regions) {
+        this.cutRegions.clear();
+        if (regions != null) {
+            this.cutRegions.addAll(regions);
+        }
+        invalidate();
     }
 
     public void setAudioData(long durationMs, long startMs, long endMs) {
@@ -335,10 +364,22 @@ public class AudioTimelineView extends View {
             canvas.drawRect(Math.max(0, endX), waveTop, w, waveBottom, dimOverlayPaint);
         }
 
-        // Highlight border inside selection
+        // Draw already marked cut-out regions in translucent red
+        for (long[] reg : cutRegions) {
+            float cx1 = Math.max(0f, msToScreenX(reg[0]));
+            float cx2 = Math.min(w, msToScreenX(reg[1]));
+            if (cx2 > cx1) {
+                canvas.drawRect(cx1, waveTop, cx2, waveBottom, cutRegionPaint);
+            }
+        }
+
+        // Highlight border inside selection (and live vertical swipe-to-cut visual)
         float selLeft = Math.max(-4f, startX);
         float selRight = Math.min(w + 4f, endX);
         if (selRight > selLeft) {
+            if (dragMode == MODE_SWIPE_CUT) {
+                canvas.drawRect(selLeft, waveTop + swipeOffsetY, selRight, waveBottom + swipeOffsetY, swipeCutPaint);
+            }
             canvas.drawLine(selLeft, waveTop + 1f * density, selRight, waveTop + 1f * density, selectionBorderPaint);
             canvas.drawLine(selLeft, waveBottom - 1f * density, selRight, waveBottom - 1f * density, selectionBorderPaint);
         }
@@ -456,10 +497,13 @@ public class AudioTimelineView extends View {
         }
 
         float x = event.getX();
+        float y = event.getY();
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = x;
+                downY = y;
                 lastX = x;
+                swipeOffsetY = 0f;
                 movedBeyondSlop = false;
 
                 float startX = msToScreenX(trimStartMs);
@@ -483,10 +527,27 @@ public class AudioTimelineView extends View {
 
             case MotionEvent.ACTION_MOVE:
                 float dx = x - lastX;
-                if (Math.abs(x - downX) > touchSlop) {
+                float dxTotal = x - downX;
+                float dyTotal = y - downY;
+                if (dragMode == MODE_PAN && !movedBeyondSlop && swipeCutListener != null) {
+                    float sX = msToScreenX(trimStartMs);
+                    float eX = msToScreenX(trimEndMs);
+                    if (Math.abs(dyTotal) > touchSlop && Math.abs(dyTotal) > Math.abs(dxTotal) * 1.25f
+                            && downX >= sX && downX <= eX) {
+                        dragMode = MODE_SWIPE_CUT;
+                        movedBeyondSlop = true;
+                    }
+                }
+                if (Math.abs(dxTotal) > touchSlop) {
                     movedBeyondSlop = true;
                 }
                 lastX = x;
+
+                if (dragMode == MODE_SWIPE_CUT) {
+                    swipeOffsetY = dyTotal;
+                    invalidate();
+                    return true;
+                }
 
                 if (dragMode == MODE_START_HANDLE) {
                     long newStart = screenXToMs(x);
@@ -524,20 +585,33 @@ public class AudioTimelineView extends View {
                 return true;
 
             case MotionEvent.ACTION_UP:
-                if (dragMode == MODE_PAN && !movedBeyondSlop) {
+                if (dragMode == MODE_SWIPE_CUT) {
+                    boolean shouldCut = Math.abs(swipeOffsetY) >= deleteThresholdPx;
+                    swipeOffsetY = 0f;
+                    dragMode = MODE_NONE;
+                    invalidate();
+                    if (shouldCut && swipeCutListener != null) {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                        swipeCutListener.onSwipeCutSelectedRange(trimStartMs, trimEndMs);
+                    }
+                } else if (dragMode == MODE_PAN && !movedBeyondSlop) {
                     // Single tap anywhere on timeline seeks playhead there!
                     playheadMs = screenXToMs(x);
                     invalidate();
                     if (listener != null) listener.onPlayheadSeek(playheadMs, true);
+                    dragMode = MODE_NONE;
+                } else {
+                    dragMode = MODE_NONE;
                 }
-                dragMode = MODE_NONE;
                 if (getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(false);
                 }
                 return true;
 
             case MotionEvent.ACTION_CANCEL:
+                swipeOffsetY = 0f;
                 dragMode = MODE_NONE;
+                invalidate();
                 if (getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(false);
                 }
